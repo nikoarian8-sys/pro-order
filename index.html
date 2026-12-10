@@ -80,7 +80,8 @@
   .acts { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
   .acts .btn { flex:1 1 140px; }
   .pick { position:relative; }
-  .pick .list { position:absolute; left:0; right:0; top:100%; background:#fff; border:1px solid var(--line); border-radius:10px; max-height:260px; overflow:auto; z-index:20; box-shadow:0 6px 20px rgba(0,0,0,.12); }
+  .pick input { scroll-margin-top:64px; }
+  .pick .list { position:absolute; left:0; right:0; top:100%; background:#fff; border:1px solid var(--line); border-radius:10px; max-height:45vh; overscroll-behavior:contain; overflow:auto; z-index:20; box-shadow:0 6px 20px rgba(0,0,0,.12); }
   .pick .it { padding:9px 11px; border-bottom:1px solid #f3f4f6; cursor:pointer; font-size:14px; }
   .pick .it small { color:var(--muted); display:block; }
   .pick .it:hover, .pick .it:active { background:#fdf2f3; }
@@ -481,11 +482,15 @@ function picker(inp, box, search, choose) {
     items = search(q);
     box.innerHTML = items.length ? items.map((x, i) => '<div class="it" data-i="' + i + '">' + x.h + '</div>').join('') : '<div class="it">Tidak ditemukan</div>';
     box.classList.remove('hidden');
-    box.querySelectorAll('[data-i]').forEach(d => d.onmousedown = d.ontouchstart = ev => { ev.preventDefault(); box.classList.add('hidden'); choose(items[d.dataset.i].v); });
+    // pick on a real tap (click), never on touchstart — otherwise starting a scroll picks a random item
+    box.querySelectorAll('[data-i]').forEach(d => d.onclick = ev => { ev.preventDefault(); box.classList.add('hidden'); choose(items[d.dataset.i].v); });
   };
-  inp.oninput = show; inp.onfocus = show;
-  inp.onblur = () => setTimeout(() => box.classList.add('hidden'), 200);
+  inp.oninput = show;
+  inp.onfocus = () => { show(); setTimeout(() => inp.scrollIntoView({ block: 'start', behavior: 'smooth' }), 350); };
+  // keep the list open while the user scrolls it; close only when they tap elsewhere
+  inp.onblur = () => setTimeout(() => { if (!box.matches(':hover') && document.activeElement !== inp) box.classList.add('hidden'); }, 300);
 }
+document.addEventListener('click', e => { if (!e.target.closest('.pick')) document.querySelectorAll('.pick .list').forEach(b => b.classList.add('hidden')); });
 function photoData(file) {
   return new Promise(res => {
     if (!file) return res('');
