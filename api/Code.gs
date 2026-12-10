@@ -857,3 +857,9 @@ const API = {
   setStatus: setStatus, saveTally: saveTally, decideCustomer: decideCustomer,
   searchPlace: searchPlace, getPushKey: getPushKey, savePush: savePush, removePush: removePush, getPushMsg: getPushMsg,
 };
+
+/** Editor check for place search. */
+function testGeo() {
+  const r = Maps.newGeocoder().setRegion('id').setLanguage('id').geocode("McDonald's Kemang Raya");
+  Logger.log(JSON.stringify((r.results || []).slice(0, 3).map(x => [x.formatted_address, x.geometry.location, x.types])));
+}
