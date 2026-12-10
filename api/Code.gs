@@ -855,8 +855,23 @@ function setup() {
 const API = {
   activate: activate, boot: boot, listOrders: listOrders, lastPrices: lastPrices, saveOrder: saveOrder,
   setStatus: setStatus, saveTally: saveTally, decideCustomer: decideCustomer,
-  searchPlace: searchPlace, getPushKey: getPushKey, savePush: savePush, removePush: removePush, getPushMsg: getPushMsg,
+  searchPlace: searchPlace, setCustomerPin: setCustomerPin, getPushKey: getPushKey, savePush: savePush, removePush: removePush, getPushMsg: getPushMsg,
 };
+
+/** Admin/manager sets or fixes the shop location of a new-customer request before approval. */
+function setCustomerPin(auth, id, pin) {
+  const u = auth_(auth);
+  if (!isAdmin_(u)) throw new Error('Hanya admin/manager.');
+  const v = cleanPin_(pin);
+  if (!v) throw new Error('Lokasi tidak valid. Pilih dari hasil pencarian atau tempel link Google Maps.');
+  return withLock_(() => {
+    const t = table_('New_Customers');
+    const r = t.rows.find(x => str_(x['Request ID']) === id);
+    if (!r) throw new Error('Permintaan tidak ditemukan.');
+    setCells_(t, r._row, { 'Map Pin': v });
+    return { pin: v };
+  });
+}
 
 /** Editor check for place search. */
 function testGeo() {
