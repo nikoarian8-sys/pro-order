@@ -501,6 +501,25 @@ function cleanPin_(v) {
   return /^https?:\/\//.test(v) ? v : '';
 }
 
+/** Place/address search for the new-customer form (Apps Script Maps service: free, no API key). */
+function searchPlace(auth, q) {
+  auth_(auth);
+  q = str_(q);
+  if (q.length < 3) return [];
+  const cache = CacheService.getScriptCache();
+  const key = 'geo:' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, q.toLowerCase()));
+  const hit = cache.get(key);
+  if (hit) return JSON.parse(hit);
+  const res = Maps.newGeocoder().setRegion('id').setLanguage('id').geocode(q);
+  const out = (res.results || []).slice(0, 6).map(r => ({
+    address: r.formatted_address,
+    lat: r.geometry.location.lat, lng: r.geometry.location.lng,
+    exact: (r.types || []).some(t => ['establishment', 'point_of_interest', 'premise', 'street_address'].indexOf(t) >= 0),
+  }));
+  cache.put(key, JSON.stringify(out), 21600);
+  return out;
+}
+
 function photoFolder_() {
   const it = DriveApp.getFoldersByName(PHOTO_FOLDER_NAME);
   return it.hasNext() ? it.next() : DriveApp.createFolder(PHOTO_FOLDER_NAME);
@@ -836,5 +855,5 @@ function setup() {
 const API = {
   activate: activate, boot: boot, listOrders: listOrders, lastPrices: lastPrices, saveOrder: saveOrder,
   setStatus: setStatus, saveTally: saveTally, decideCustomer: decideCustomer,
-  getPushKey: getPushKey, savePush: savePush, removePush: removePush, getPushMsg: getPushMsg,
+  searchPlace: searchPlace, getPushKey: getPushKey, savePush: savePush, removePush: removePush, getPushMsg: getPushMsg,
 };

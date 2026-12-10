@@ -385,6 +385,8 @@ function drawForm() {
       '<div class="grid2"><div><label>NPWP (opsional)</label><input id="nc_npwp" value="' + esc(nc.npwp || '') + '"></div>' +
       '<div><label>NIB (opsional)</label><input id="nc_nib" value="' + esc(nc.nib || '') + '"></div></div>' +
       '<label>Foto depan toko (opsional)</label><input id="nc_photo" type="file" accept="image/*" capture="environment">' +
+      '<label>Cari lokasi di Google Maps</label><div class="row"><input id="placeQ" placeholder="mis. McDonald\'s Kemang Raya" autocomplete="off">' +
+      '<button type="button" class="btn sec" id="placeBtn" style="flex:none">Cari</button></div><div id="placeRes"></div>' +
       '<label>Titik lokasi toko</label><div class="row"><input id="nc_mapPin" placeholder="otomatis dari GPS, atau tempel link Google Maps" value="' + esc(nc.mapPin || '') + '">' +
       '<button type="button" class="btn sec" id="gpsBtn" style="flex:none">📍 Ambil</button></div>' +
       '<div class="hint" id="gpsHint">' + (validPin(nc.mapPin) ? 'Titik terekam: ' + esc(validPin(nc.mapPin)) : 'Belum ada titik. Tekan <b>📍 Ambil</b> saat berada di toko, atau tempel link Google Maps toko.') + '</div>'
@@ -412,6 +414,28 @@ function drawForm() {
     }, e => { $('gpsHint').innerHTML = 'Lokasi gagal diambil (' + esc(e.message) + '). Izinkan akses <b>Lokasi</b> untuk situs ini, nyalakan GPS, lalu coba lagi — atau tempel link Google Maps.'; },
     { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
   };
+  if ($('placeBtn')) {
+    const go = async () => {
+      const q = $('placeQ').value.trim();
+      if (q.length < 3) return msg('Ketik nama tempat / alamat (minimal 3 huruf).', 'err');
+      $('placeRes').innerHTML = '<div class="hint">Mencari…</div>';
+      try {
+        const r = await run('searchPlace', AUTH, q);
+        $('placeRes').innerHTML = r.length ? r.map((x, i) => '<div class="line" style="cursor:pointer" data-p="' + i + '"><b style="font-size:14px">' + esc(x.address) + '</b>' +
+          '<div class="hint">' + x.lat.toFixed(6) + ', ' + x.lng.toFixed(6) + (x.exact ? '' : ' · perkiraan area') +
+          ' · <a target="_blank" href="https://www.google.com/maps/search/?api=1&query=' + x.lat + ',' + x.lng + '" onclick="event.stopPropagation()">cek di peta</a></div></div>').join('')
+          : '<div class="hint">Tidak ditemukan. Coba tambahkan nama jalan / kecamatan, atau tempel link Google Maps di bawah.</div>';
+        $('placeRes').querySelectorAll('[data-p]').forEach(d => d.onclick = () => {
+          const x = r[d.dataset.p], v = x.lat.toFixed(6) + ', ' + x.lng.toFixed(6);
+          readForm(); F.newCustomer.mapPin = v;
+          if (!F.address.trim()) F.address = x.address;
+          drawForm(); msg('Lokasi dipilih: ' + esc(x.address), 'ok');
+        });
+      } catch (e) { $('placeRes').innerHTML = '<div class="hint">Gagal mencari: ' + errText(e) + '</div>'; }
+    };
+    $('placeBtn').onclick = go;
+    $('placeQ').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+  }
   $('wh').value = F.wh; $('pay').value = F.pay; $('type').value = F.type;
   $('pay').onchange = () => { readForm(); drawForm(); };
   $('type').onchange = () => { readForm(); drawLines(); };
