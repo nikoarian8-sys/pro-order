@@ -18,7 +18,7 @@ async function textFor() {
 
 self.addEventListener('push', e => {
   e.waitUntil(textFor().then(t => self.registration.showNotification(t.title, {
-    body: t.body, icon: 'icon-192.png?v=2', badge: 'icon-192.png?v=2',
+    body: t.body, icon: 'order-icon-192.png', badge: 'order-icon-192.png',
     tag: 'order-' + (t.tab || 'x'), renotify: true,
     vibrate: [200, 100, 200], data: { url: self.registration.scope + (t.tab ? '?tab=' + t.tab : '') },
   })));
