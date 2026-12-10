@@ -670,6 +670,46 @@ function reminderTick() {
   });
 }
 
+
+/** End-of-day summary (daily trigger ~17:00 WIB): anything still waiting for confirmation/approval. */
+function dailyDigest() {
+  const orders = table_('Orders').rows.filter(o => o['Order ID']);
+  const ncs = table_('New_Customers').rows.filter(r => r['Request ID']);
+  const sumVal = list => 'Rp ' + Math.round(list.reduce((s, o) => s + (num_(o['Total Value']) || 0), 0)).toLocaleString('id-ID');
+  const subs = readPush_();
+  const cache = CacheService.getScriptCache();
+  const send = (email, body, tab) => subs.filter(s => s.email === email).forEach(s => {
+    cache.put('pm:' + pushKey_(s.endpoint), JSON.stringify({ title: 'Rekap akhir hari — PRO Order', body: body, tab: tab }), 21600);
+    sendPush_(s);
+  });
+  const allSub = orders.filter(o => str_(o.Status) === 'Submitted');
+  const allConf = orders.filter(o => str_(o.Status) === 'Confirmed');
+  const ncPend = ncs.filter(r => (str_(r.Status) || 'Pending') === 'Pending').length;
+  const ncConf = ncs.filter(r => str_(r.Status) === 'Confirmed').length;
+  users_().filter(u => u.active).forEach(u => {
+    const parts = []; let tab = '';
+    if (u.role === 'Sales Admin') {
+      const mine = allSub.filter(o => !(u.warehouse === 'Bandung' && str_(o.Warehouse) !== 'Bandung'));
+      if (mine.length) { parts.push(mine.length + ' order belum dikonfirmasi (' + sumVal(mine) + ')'); tab = 'confirm'; }
+      if (ncPend) { parts.push(ncPend + ' pelanggan baru belum dicek'); tab = tab || 'customers'; }
+    } else if (u.role === 'Manager') {
+      if (allConf.length) { parts.push(allConf.length + ' order belum di-approve (' + sumVal(allConf) + ')'); tab = 'approve'; }
+      if (ncConf) { parts.push(ncConf + ' pelanggan baru belum di-approve'); tab = tab || 'customers'; }
+    } else if (u.role === 'Owner') {
+      if (allSub.length) parts.push(allSub.length + ' belum dikonfirmasi');
+      if (allConf.length) parts.push(allConf.length + ' belum di-approve');
+      if (ncPend + ncConf) parts.push((ncPend + ncConf) + ' pelanggan baru menunggu');
+      tab = allSub.length ? 'confirm' : (allConf.length ? 'approve' : 'customers');
+    }
+    if (parts.length) send(u.email, parts.join(' · '), tab);
+  });
+}
+
+function setupDigest() {
+  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'dailyDigest') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('dailyDigest').timeBased().everyDays(1).atHour(17).nearMinute(0).inTimezone(TZ).create();
+}
+
 /* ---- P-256 / ES256 for VAPID (BigInt) ---- */
 const B0_ = BigInt(0);
 const B1_ = BigInt(1);
@@ -778,6 +818,7 @@ function setup() {
   accessSheet_(); pushSheet_(); vapidKeys_();
   ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'reminderTick') ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('reminderTick').timeBased().everyMinutes(30).create();
+  setupDigest();
 }
 
 const API = {
