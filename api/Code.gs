@@ -665,24 +665,31 @@ function reminderTick() {
 }
 
 /* ---- P-256 / ES256 for VAPID (BigInt) ---- */
+const B0_ = BigInt(0);
+const B1_ = BigInt(1);
+const B12345678901234567890_ = BigInt(12345678901234567890);
+const B2_ = BigInt(2);
+const B3_ = BigInt(3);
+const B987654321987654321_ = BigInt(987654321987654321);
+
 const P_ = BigInt('0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff');
 const N_ = BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
-const A_ = P_ - 3n;
+const A_ = P_ - B3_;
 const G_ = [BigInt('0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'),
             BigInt('0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5')];
 
-function md_(a, m) { const r = a % m; return r < 0n ? r + m : r; }
+function md_(a, m) { const r = a % m; return r < B0_ ? r + m : r; }
 function inv_(a, m) {
-  let [o, r] = [md_(a, m), m], [x0, x1] = [1n, 0n];
+  let [o, r] = [md_(a, m), m], [x0, x1] = [B1_, B0_];
   while (r) { const q = o / r; [o, r] = [r, o - q * r]; [x0, x1] = [x1, x0 - q * x1]; }
   return md_(x0, m);
 }
 function ptAdd_(P, Q) {
   if (!P) return Q; if (!Q) return P;
   if (P[0] === Q[0]) {
-    if (md_(P[1] + Q[1], P_) === 0n) return null;
-    const l = md_((3n * P[0] * P[0] + A_) * inv_(2n * P[1], P_), P_);
-    const x = md_(l * l - 2n * P[0], P_);
+    if (md_(P[1] + Q[1], P_) === B0_) return null;
+    const l = md_((B3_ * P[0] * P[0] + A_) * inv_(B2_ * P[1], P_), P_);
+    const x = md_(l * l - B2_ * P[0], P_);
     return [x, md_(l * (P[0] - x) - P[1], P_)];
   }
   const l = md_((Q[1] - P[1]) * inv_(Q[0] - P[0], P_), P_);
@@ -691,7 +698,7 @@ function ptAdd_(P, Q) {
 }
 function ptMul_(k, P) {
   let R = null, Q = P;
-  while (k > 0n) { if (k & 1n) R = ptAdd_(R, Q); Q = ptAdd_(Q, Q); k >>= 1n; }
+  while (k > B0_) { if (k & B1_) R = ptAdd_(R, Q); Q = ptAdd_(Q, Q); k >>= B1_; }
   return R;
 }
 function u8_(b) { return b.map(x => (x + 256) % 256); }
@@ -709,8 +716,8 @@ function vapidKeys_() {
   const props = PropertiesService.getScriptProperties();
   const hit = props.getProperty('vapid');
   if (hit) return JSON.parse(hit);
-  let d = 0n;
-  while (d === 0n || d >= N_) {
+  let d = B0_;
+  while (d === B0_ || d >= N_) {
     d = toBig_(sha256_(Utilities.newBlob(Utilities.getUuid() + Utilities.getUuid() + Date.now() + Math.random()).getBytes().map(x => (x + 256) % 256)));
   }
   const Q = ptMul_(d, G_);
@@ -729,10 +736,10 @@ function vapidJwt_(aud) {
     enc({ aud: aud, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: 'mailto:' + OWNER_EMAIL });
   const d = BigInt('0x' + vapidKeys_().d);
   const z = toBig_(sha256_(u8_(Utilities.newBlob(input).getBytes())));
-  let r = 0n, s = 0n;
-  while (r === 0n || s === 0n) {
+  let r = B0_, s = B0_;
+  while (r === B0_ || s === B0_) {
     const kb = u8_(Utilities.computeHmacSha256Signature(input + Utilities.getUuid(), d.toString(16)));
-    const k = md_(toBig_(kb), N_ - 1n) + 1n;
+    const k = md_(toBig_(kb), N_ - B1_) + B1_;
     r = md_(ptMul_(k, G_)[0], N_);
     s = md_(inv_(k, N_) * (z + r * d), N_);
   }
@@ -745,7 +752,7 @@ function vapidJwt_(aud) {
 function testVapid() {
   const k = vapidKeys_();
   const d = BigInt('0x' + k.d);
-  const z = 12345678901234567890n, kk = 987654321987654321n;
+  const z = B12345678901234567890_, kk = B987654321987654321_;
   const r = md_(ptMul_(kk, G_)[0], N_), s = md_(inv_(kk, N_) * (z + r * d), N_);
   const w = inv_(s, N_), Q = ptMul_(d, G_);
   const X = ptAdd_(ptMul_(md_(z * w, N_), G_), ptMul_(md_(r * w, N_), Q));
