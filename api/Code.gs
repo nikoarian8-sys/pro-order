@@ -145,10 +145,13 @@ function activate(token, device) {
     const t = table_('App_Access');
     const r = t.rows.find(x => str_(x.Token) === str_(token));
     if (!r) throw new Error('Link aktivasi tidak dikenal. Minta link baru ke admin.');
-    if (str_(r.Device) && str_(r.Device) !== str_(device)) {
+    // Within 2 hours of the first activation the link may move to another device (e.g. iPhone: Safari → home-screen app).
+    const firstAt = r['Activated At'] instanceof Date ? r['Activated At'].getTime() : 0;
+    const grace = firstAt && (Date.now() - firstAt) < 2 * 3600e3;
+    if (str_(r.Device) && str_(r.Device) !== str_(device) && !grace) {
       throw new Error('Link ini sudah dipakai di HP lain. Minta admin untuk reset.');
     }
-    setCells_(t, r._row, { Device: device, 'Activated At': str_(r['Activated At']) ? r['Activated At'] : now_() });
+    setCells_(t, r._row, { Device: device, 'Activated At': firstAt ? r['Activated At'] : now_() });
     const me = meFor_(low_(r.Email));
     return { token: str_(r.Token), device: device, me: me };
   });
