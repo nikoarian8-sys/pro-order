@@ -92,7 +92,7 @@
   .seg button { flex:1; border:0; background:#fff; padding:10px 6px; font-size:14px; cursor:pointer; }
   .seg button.on { background:var(--pri); color:#fff; font-weight:700; }
   .total { display:flex; justify-content:space-between; font-weight:800; font-size:17px; padding:10px 2px; }
-  .pushrow { display:flex; align-items:center; gap:10px; font-size:13px; background:#fff7ed; border:1px solid #fed7aa; border-radius:12px; padding:9px 11px; margin-top:10px; }
+  .pushrow { position:relative; z-index:8; display:flex; align-items:center; gap:10px; font-size:13px; background:#fff7ed; border:1px solid #fed7aa; border-radius:12px; padding:9px 11px; margin-top:10px; }
   .pushrow .txt { flex:1; }
   .tally { width:92px; padding:6px 8px; font-size:15px; text-align:right; }
   .hidden { display:none !important; }
@@ -669,8 +669,9 @@ function deviceLabel() { const u = navigator.userAgent; return IS_IOS ? 'iPhone'
 async function renderPush() {
   const row = $('pushRow');
   if (!PUSH_OK) {
-    if (IS_IOS && !navigator.standalone) { row.classList.remove('hidden'); row.innerHTML = '<span class="txt">🔔 Untuk notifikasi, buka aplikasi dari ikon <b>PRO Order</b> di Layar Utama.</span>'; }
-    else row.classList.add('hidden');
+    row.classList.remove('hidden');
+    row.innerHTML = '<span class="txt">🔔 ' + (IS_IOS && !navigator.standalone ? 'Untuk notifikasi, buka aplikasi dari ikon <b>PRO Order</b> di Layar Utama.'
+      : 'Browser ini tidak mendukung notifikasi. Buka link PRO Order di <b>Google Chrome</b> (bukan dari dalam WhatsApp), lalu pasang ke layar utama.') + '</span>';
     return;
   }
   if (Notification.permission === 'denied') {
@@ -685,12 +686,20 @@ async function renderPush() {
   $('pushOn').onclick = pushEnable;
 }
 async function pushEnable() {
+  let perm;
   try {
-    const perm = await Notification.requestPermission();
-    if (perm !== 'granted') { renderPush(); return; }
+    perm = Notification.permission === 'granted' ? 'granted'
+      : await new Promise(res => { const p = Notification.requestPermission(res); if (p && p.then) p.then(res); });
+  } catch (e) { return msg('Browser ini tidak bisa meminta izin notifikasi: ' + errText(e), 'err'); }
+  if (perm !== 'granted') {
+    msg(IS_IOS ? 'Izin notifikasi ditolak. Buka <b>Pengaturan → Notifikasi → PRO Order</b> → Izinkan.'
+      : 'Izin notifikasi ditolak/terblokir. Buka <b>Pengaturan HP → Aplikasi → Chrome → Notifikasi</b> → aktifkan, lalu di Chrome ketuk ikon di kiri alamat situs → <b>Notifikasi: Izinkan</b>.', 'err');
+    renderPush(); return;
+  }
+  try {
     busy(true, 'Mengaktifkan notifikasi…');
     const reg = await getSwReg();
-    await navigator.serviceWorker.ready;
+    await Promise.race([navigator.serviceWorker.ready, new Promise((_, rej) => setTimeout(() => rej(new Error('service worker belum siap, coba muat ulang aplikasi')), 10000))]);
     let key = store('order_vapid');
     if (!key) key = store('order_vapid', await run('getPushKey'));
     let sub = await reg.pushManager.getSubscription();
