@@ -482,11 +482,23 @@ function createNewCustomer_(u, nc) {
   appendObj_(t, {
     'Request ID': id, 'Requested At': now_(), 'Requested By': u.email, 'Business Name': str_(nc.business),
     'PIC Name': str_(nc.pic), 'PIC Phone': str_(nc.phone), Category: str_(nc.category), 'Outlet Name': str_(nc.outletName) || str_(nc.business),
-    'Delivery Address': str_(nc.address), 'Map Pin': str_(nc.mapPin), 'Requested Payment': str_(nc.payment),
+    'Delivery Address': str_(nc.address), 'Map Pin': cleanPin_(nc.mapPin), 'Requested Payment': str_(nc.payment),
     NPWP: str_(nc.npwp), NIB: str_(nc.nib), 'Storefront Photo': photo, Status: 'Pending',
   });
   notifyRoles_(['Sales Admin'], null, 'Pelanggan baru perlu dicek', str_(nc.business) + ' — dari ' + u.name, 'customers');
   return id;
+}
+
+/** "lat, lng" from coordinates or a Google Maps link; '' for 0,0 / junk. Links without coordinates are kept as-is. */
+function cleanPin_(v) {
+  v = str_(v);
+  const m = v.match(/(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/) || v.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+  if (m) {
+    const a = Number(m[1]), b = Number(m[2]);
+    if (Math.abs(a) < 0.01 && Math.abs(b) < 0.01) return '';
+    return a.toFixed(6) + ', ' + b.toFixed(6);
+  }
+  return /^https?:\/\//.test(v) ? v : '';
 }
 
 function photoFolder_() {

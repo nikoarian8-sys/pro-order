@@ -160,6 +160,20 @@ function authFailed(e) { if (/Sesi tidak valid|Belum login|sudah tidak aktif/.te
 function fmtD(iso) { if (!iso) return ''; const d = new Date(iso.length === 10 ? iso + 'T00:00:00+07:00' : iso); return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', timeZone: 'Asia/Jakarta' }); }
 function fmtDT(iso) { if (!iso) return ''; return new Date(iso).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' }); }
 function todayYmd(add) { const d = new Date(Date.now() + 7 * 3600e3 + (add || 0) * 864e5); return d.toISOString().slice(0, 10); }
+function validPin(v) {
+  const m = String(v || '').match(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
+  if (!m) return '';
+  const a = Number(m[1]), b = Number(m[2]);
+  if (!isFinite(a) || !isFinite(b) || Math.abs(a) > 90 || Math.abs(b) > 180 || (Math.abs(a) < 0.01 && Math.abs(b) < 0.01)) return '';
+  return a.toFixed(6) + ', ' + b.toFixed(6);
+}
+function mapLink(pin, address) {
+  const p = validPin(pin);
+  if (p) return '<a target="_blank" href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(p) + '">peta</a>';
+  if (/^https?:\/\//.test(String(pin || ''))) return '<a target="_blank" href="' + esc(pin) + '">peta</a>';
+  if (address) return '<a target="_blank" href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(address) + '">cari alamat di peta</a> <span class="hint">(titik GPS tidak terekam)</span>';
+  return '<span class="hint">titik GPS tidak terekam</span>';
+}
 function nameOf(email) { const u = (DATA.users || []).find(x => x.email === email); return u ? u.name : (email || '').split('@')[0]; }
 
 /* ---------- roles & tabs ---------- */
@@ -371,7 +385,9 @@ function drawForm() {
       '<div class="grid2"><div><label>NPWP (opsional)</label><input id="nc_npwp" value="' + esc(nc.npwp || '') + '"></div>' +
       '<div><label>NIB (opsional)</label><input id="nc_nib" value="' + esc(nc.nib || '') + '"></div></div>' +
       '<label>Foto depan toko (opsional)</label><input id="nc_photo" type="file" accept="image/*" capture="environment">' +
-      '<div class="hint">Titik peta diambil otomatis dari lokasi HP saat ini' + (nc.mapPin ? ': ' + esc(nc.mapPin) : '') + '.</div>'
+      '<label>Titik lokasi toko</label><div class="row"><input id="nc_mapPin" placeholder="otomatis dari GPS, atau tempel link Google Maps" value="' + esc(nc.mapPin || '') + '">' +
+      '<button type="button" class="btn sec" id="gpsBtn" style="flex:none">📍 Ambil</button></div>' +
+      '<div class="hint" id="gpsHint">' + (validPin(nc.mapPin) ? 'Titik terekam: ' + esc(validPin(nc.mapPin)) : 'Belum ada titik. Tekan <b>📍 Ambil</b> saat berada di toko, atau tempel link Google Maps toko.') + '</div>'
     )) +
     '<label>Alamat kirim</label><textarea id="address">' + esc(F.address) + '</textarea>' +
     '<div class="grid2"><div><label>Tanggal kirim</label><input id="delivery" type="date" value="' + esc(F.delivery) + '"></div>' +
@@ -386,6 +402,16 @@ function drawForm() {
     '<div class="row"><button class="btn sec" id="fCancel">Batal</button><button class="btn pri" id="fSave">' + (F.id ? 'Simpan perubahan' : 'Kirim order') + '</button></div>';
 
   if (!F.id) $('ctype').querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.v === F.custType); b.onclick = () => { readForm(); F.custType = b.dataset.v; drawForm(); }; });
+  if ($('gpsBtn')) $('gpsBtn').onclick = () => {
+    $('gpsHint').textContent = 'Mengambil lokasi…';
+    if (!navigator.geolocation) { $('gpsHint').textContent = 'HP ini tidak mendukung GPS di browser.'; return; }
+    navigator.geolocation.getCurrentPosition(p => {
+      const v = p.coords.latitude.toFixed(6) + ', ' + p.coords.longitude.toFixed(6);
+      F.newCustomer.mapPin = v; $('nc_mapPin').value = v;
+      $('gpsHint').textContent = 'Titik terekam: ' + v + ' (akurasi ±' + Math.round(p.coords.accuracy) + ' m)';
+    }, e => { $('gpsHint').innerHTML = 'Lokasi gagal diambil (' + esc(e.message) + '). Izinkan akses <b>Lokasi</b> untuk situs ini, nyalakan GPS, lalu coba lagi — atau tempel link Google Maps.'; },
+    { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+  };
   $('wh').value = F.wh; $('pay').value = F.pay; $('type').value = F.type;
   $('pay').onchange = () => { readForm(); drawForm(); };
   $('type').onchange = () => { readForm(); drawLines(); };
@@ -462,7 +488,7 @@ function readForm() {
   if (g('notes') !== undefined) F.notes = g('notes');
   if (g('outlet') !== undefined) F.outlet = g('outlet');
   if (g('newOutlet') !== undefined) F.newOutlet = g('newOutlet');
-  ['business', 'pic', 'phone', 'category', 'outletName', 'npwp', 'nib'].forEach(k => { const v = g('nc_' + k); if (v !== undefined) F.newCustomer[k] = v; });
+  ['business', 'pic', 'phone', 'category', 'outletName', 'npwp', 'nib', 'mapPin'].forEach(k => { const v = g('nc_' + k); if (v !== undefined) F.newCustomer[k] = v; });
   if ($('lines')) readLines();
 }
 async function loadPrices() {
@@ -549,7 +575,7 @@ function renderCustomers() {
         '<div class="kv" style="margin-top:6px"><span>PIC</span><span>' + esc(c.pic || '-') + (c.phone ? ' · <a href="https://wa.me/' + esc(c.phone.replace(/\D/g, '').replace(/^0/, '62')) + '" target="_blank">' + esc(c.phone) + '</a>' : '') + '</span>' +
         '<span>Kategori</span><span>' + esc(c.category || '-') + ' · ' + esc(c.payment || '-') + '</span>' +
         '<span>Outlet</span><span>' + esc(c.outletName || '-') + '</span><span>Alamat</span><span>' + esc(c.address || '-') +
-        (c.mapPin ? ' · <a target="_blank" href="https://maps.google.com/?q=' + encodeURIComponent(c.mapPin) + '">peta</a>' : '') + '</span>' +
+        ' · ' + mapLink(c.mapPin, c.address) + '</span>' +
         (c.npwp || c.nib ? '<span>NPWP/NIB</span><span>' + esc(c.npwp || '-') + ' / ' + esc(c.nib || '-') + '</span>' : '') +
         (/^https?:/.test(c.photo) ? '<span>Foto</span><span><a target="_blank" href="' + esc(c.photo) + '">lihat foto</a></span>' : '') +
         '<span>Diminta</span><span>' + esc(nameOf(c.by)) + ' · ' + fmtDT(c.at) + '</span>' +
