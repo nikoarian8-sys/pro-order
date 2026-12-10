@@ -287,7 +287,7 @@ function openOrder(id) {
   if (o.status === 'Approved' && isWh()) A.push(['deliver', 'Tandai Terkirim', 'ok']);
   if (['Approved', 'Delivered'].includes(o.status) && isAdmin()) A.push(o.entered ? ['unenter', 'Batal tandai input', 'sec'] : ['entered', 'Tandai Sudah Input', 'ok']);
   if ((o.status === 'Submitted' && (own || isAdmin())) || (o.status === 'Confirmed' && isAdmin()) || (o.status === 'Approved' && isMgr())) A.push(['edit', 'Ubah', 'sec']);
-  if ((o.status === 'Submitted' && own) || (['Submitted', 'Confirmed', 'Approved'].includes(o.status) && isAdmin())) A.push(['cancel', 'Batalkan', 'warn']);
+  if ((o.status === 'Submitted' && own) || (['Submitted', 'Confirmed', 'Approved'].includes(o.status) && isAdmin()) || (o.status === 'Delivered' && isMgr())) A.push(['cancel', 'Batalkan', 'warn']);
   if (o.status === 'Cancelled' && isMgr()) A.push(['reopen', 'Buka lagi', 'sec']);
   if (A.length) h += '<div class="acts">' + A.map(a => '<button class="btn ' + a[2] + '" data-a="' + a[0] + '">' + a[1] + '</button>').join('') + '</div>';
   openSheet(h);
@@ -301,7 +301,7 @@ function openOrder(id) {
       await run('saveTally', AUTH, inp.dataset.line, v === '' ? '' : Number(v));
       inp.style.background = '#dcfce7';
       const l = o.lines.find(x => x.id === inp.dataset.line); l.kgAct = v === '' ? null : Number(v);
-      l.billQty = l.kgAct != null ? l.kgAct : l.qty; l.total = o.type === 'Sample' ? 0 : l.billQty * l.price;
+      const byKg = l.kgAct != null && (l.unit === 'Kg' || !(l.pack > 0)); l.billQty = byKg ? l.kgAct : l.qty; l.total = o.type === 'Sample' ? 0 : l.billQty * l.price;
       o.total = o.lines.reduce((s, x) => s + x.total, 0);
     } catch (e) { inp.style.background = '#fee2e2'; msg(errText(e), 'err'); }
   });
@@ -591,7 +591,9 @@ async function load(force) {
   lastLoad = Date.now();
   const d = await run('listOrders', AUTH, 60);
   ME = d.me; DATA = d; DATA.users = DATA.users || [];
+  try { store('order_data', JSON.stringify(d)); } catch (e) {}
   $('who').textContent = ME.name + ' · ' + ME.role + ' · ' + ME.warehouse;
+  if (!REFS) return;
   if (!F) render(); else renderTabs();
 }
 
@@ -600,13 +602,16 @@ async function enterApp(a) {
   $('actCard').classList.add('hidden'); $('main').classList.remove('hidden');
   if (/[?&]a=/.test(location.search)) history.replaceState(null, '', location.pathname);
   const want = new URLSearchParams(location.search).get('tab'); if (want) TAB = want;
+  let shown = false;
   try {
-    busy(true);
-    const cached = store('order_refs');
-    if (cached) { try { const c = JSON.parse(cached); if (Date.now() - c.t < 6 * 3600e3) REFS = c.r; } catch (e) {} }
-    const b = await run('boot', AUTH);
-    ME = b.me; REFS = b.refs; store('order_refs', JSON.stringify({ t: Date.now(), r: REFS }));
-    await load(true);
+    const cr = JSON.parse(store('order_refs') || 'null'), cd = JSON.parse(store('order_data') || 'null');
+    if (cr && cd && cd.me) { REFS = cr.r; DATA = cd; ME = cd.me; DATA.users = DATA.users || []; $('who').textContent = ME.name + ' · ' + ME.role + ' · ' + ME.warehouse; render(); shown = true; }
+  } catch (e) {}
+  try {
+    if (!shown) busy(true);
+    const [b] = await Promise.all([run('boot', AUTH), load(true)]);
+    REFS = b.refs; store('order_refs', JSON.stringify({ t: Date.now(), r: REFS }));
+    if (!F) render();
   } catch (e) { msg('Gagal memuat: ' + errText(e), 'err'); authFailed(e); }
   finally { busy(false); }
   renderPush().then(pushSync);

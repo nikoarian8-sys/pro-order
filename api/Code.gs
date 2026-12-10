@@ -275,8 +275,11 @@ function lineCalc_(l, prod, orderType) {
   const kgAct = num_(l.kgAct);
   const qtyPack = unit === 'Pack' ? qty : (pack > 0 ? qty / pack : '');
   const kgEst = unit === 'Kg' ? qty : (pack > 0 ? qty * pack : '');
-  const billUnit = kgAct !== null ? 'Kg' : unit;
-  const billQty = kgAct !== null ? kgAct : qty;
+  // Tally (kg) changes the bill only for Kg lines and for variable-weight items with no fixed pack size.
+  // Fixed-size packs (e.g. 500GR) stay billed per pack at the per-pack price.
+  const byKg = kgAct !== null && (unit === 'Kg' || !(pack > 0));
+  const billUnit = byKg ? 'Kg' : unit;
+  const billQty = byKg ? kgAct : qty;
   const price = num_(l.price) || 0;
   const total = orderType === 'Sample' ? 0 : Math.round(billQty * price * 100) / 100;
   return {
@@ -399,7 +402,7 @@ function setStatus(auth, id, action, reason) {
       Object.assign(set, { Status: 'Approved', 'Approved By': u.email, 'Approved At': now_() }); notify = 'Approved';
     } else if (action === 'cancel') {
       const own = low_(o['Sales Rep Email']) === u.email;
-      if (['Submitted', 'Confirmed', 'Approved'].indexOf(st) < 0) throw new Error('Order ini tidak bisa dibatalkan.');
+      if (['Submitted', 'Confirmed', 'Approved'].indexOf(st) < 0 && !(st === 'Delivered' && isManager_(u))) throw new Error('Order ini tidak bisa dibatalkan.');
       if (!(isAdmin_(u) || (own && st === 'Submitted'))) throw new Error('Anda tidak bisa membatalkan order ini.');
       if (!str_(reason)) throw new Error('Isi alasan pembatalan.');
       Object.assign(set, { Status: 'Cancelled', 'Status Reason': str_(reason) }); notify = 'Cancelled';
