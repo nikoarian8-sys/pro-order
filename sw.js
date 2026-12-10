@@ -1,5 +1,5 @@
 /* PRO Order — service worker: shows order notifications (app can be closed). */
-const API_URL = '__API_URL__';
+const API_URL = 'https://script.google.com/macros/s/AKfycbzWCcU1kaJ8MhkQ3qIl-Le9S2Vis_da97WUK6IeQJB6wLerWavWV1l2xy8JEvQrJiPmWg/exec';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
