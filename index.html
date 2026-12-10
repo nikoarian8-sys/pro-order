@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#A5011A">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PRO Order">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<title>PRO Order</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --ink:#1d2330; --muted:#6b7280; --pri:#A5011A; --pri-dark:#7A0013; --warn:#b45309; --err:#b91c1c; --ok:#15803d; --line:#e5e7eb; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; background:var(--bg); color:var(--ink); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; font-size:15px; }
+  .app { max-width:640px; margin:0 auto; padding:calc(10px + env(safe-area-inset-top)) 12px calc(30px + env(safe-area-inset-bottom)); }
+  header { background:linear-gradient(160deg,var(--pri),var(--pri-dark)); color:#fff; border-radius:16px; padding:12px 14px; display:flex; align-items:center; gap:12px; }
+  header .logo { height:30px; max-width:90px; object-fit:contain; }
+  header .t { flex:1; min-width:0; }
+  header .t b { display:block; font-size:17px; }
+  header .t span { font-size:12px; opacity:.85; }
+  header button { background:rgba(255,255,255,.18); color:#fff; border:0; border-radius:10px; padding:8px 10px; font-size:14px; cursor:pointer; }
+  .tabs { display:flex; gap:6px; overflow-x:auto; padding:10px 0 6px; position:sticky; top:0; background:var(--bg); z-index:5; scrollbar-width:none; }
+  .tabs::-webkit-scrollbar { display:none; }
+  .tab { flex:none; border:1px solid var(--line); background:#fff; color:var(--ink); border-radius:999px; padding:8px 13px; font-size:14px; font-weight:600; cursor:pointer; white-space:nowrap; }
+  .tab.on { background:var(--pri); border-color:var(--pri); color:#fff; }
+  .tab .n { display:inline-block; min-width:20px; padding:1px 6px; margin-left:5px; border-radius:999px; background:#fee2e2; color:var(--err); font-size:12px; text-align:center; }
+  .tab.on .n { background:#fff; color:var(--pri); }
+  .card { background:var(--card); border-radius:14px; padding:14px; margin:10px 0; box-shadow:0 1px 2px rgba(0,0,0,.05); }
+  label { display:block; font-size:12px; color:var(--muted); margin:10px 0 4px; font-weight:600; }
+  input, select, textarea { width:100%; font-size:16px; padding:10px 11px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); font-family:inherit; }
+  textarea { min-height:60px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:0 10px; }
+  .btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; border:0; border-radius:10px; padding:11px 14px; font-size:15px; font-weight:700; cursor:pointer; }
+  .btn.pri { background:var(--pri); color:#fff; }
+  .btn.sec { background:#e5e7eb; color:var(--ink); }
+  .btn.ok { background:var(--ok); color:#fff; }
+  .btn.warn { background:#fff7ed; color:var(--warn); border:1px solid #fed7aa; }
+  .btn.ghost { background:transparent; color:var(--pri); padding:6px 8px; }
+  .btn.block { width:100%; }
+  .btn:disabled { opacity:.5; }
+  .row { display:flex; gap:8px; align-items:center; }
+  .row > * { flex:1; }
+  .tools { position:sticky; top:46px; z-index:4; background:var(--bg); padding:4px 0 6px; }
+  .search { position:relative; }
+  .search input { padding-left:36px; }
+  .search svg { position:absolute; left:11px; top:12px; width:18px; height:18px; color:var(--muted); }
+  .chips { display:flex; gap:6px; overflow-x:auto; padding-top:8px; scrollbar-width:none; }
+  .chips::-webkit-scrollbar { display:none; }
+  .chip { flex:none; border:1px solid var(--line); background:#fff; border-radius:999px; padding:5px 11px; font-size:13px; cursor:pointer; }
+  .chip.on { border-color:var(--pri); color:var(--pri); background:#fdf2f3; font-weight:700; }
+  .tools select { padding:6px 8px; font-size:13px; border-radius:999px; width:auto; flex:none; }
+  .ord { background:#fff; border-radius:12px; padding:11px 12px; margin:8px 0; box-shadow:0 1px 2px rgba(0,0,0,.05); cursor:pointer; border-left:4px solid var(--line); }
+  .ord.st-Submitted { border-left-color:#f59e0b; } .ord.st-Confirmed { border-left-color:#3b82f6; } .ord.st-Approved { border-left-color:#8b5cf6; }
+  .ord.st-Delivered { border-left-color:var(--ok); } .ord.st-Cancelled { border-left-color:#9ca3af; opacity:.75; }
+  .ord .l1 { display:flex; justify-content:space-between; gap:8px; font-weight:700; }
+  .ord .l1 .v { white-space:nowrap; }
+  .ord .l2 { font-size:13px; color:var(--muted); margin-top:3px; }
+  .pill { display:inline-block; font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px; background:#f3f4f6; color:#374151; margin-left:4px; vertical-align:middle; }
+  .pill.Submitted { background:#fef3c7; color:#92400e; } .pill.Confirmed { background:#dbeafe; color:#1e40af; } .pill.Approved { background:#ede9fe; color:#5b21b6; }
+  .pill.Delivered { background:#dcfce7; color:#166534; } .pill.Cancelled { background:#f3f4f6; color:#6b7280; } .pill.done { background:#dcfce7; color:#166534; }
+  .pill.Pending { background:#fef3c7; color:#92400e; } .pill.Rejected { background:#fee2e2; color:#991b1b; }
+  .empty { text-align:center; color:var(--muted); padding:30px 10px; }
+  .msg { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(16px + env(safe-area-inset-bottom)); max-width:92%; width:600px; padding:12px 14px; border-radius:12px; font-size:14px; z-index:60; box-shadow:0 4px 18px rgba(0,0,0,.18); }
+  .msg.ok { background:#dcfce7; color:#14532d; } .msg.err { background:#fee2e2; color:#7f1d1d; } .msg.warn { background:#fef3c7; color:#78350f; }
+  .busy { position:fixed; inset:0; background:rgba(255,255,255,.6); display:flex; align-items:center; justify-content:center; z-index:70; font-weight:700; color:var(--pri); }
+  .sheet { position:fixed; inset:0; background:rgba(0,0,0,.4); z-index:30; display:flex; align-items:flex-end; justify-content:center; }
+  .sheet .in { background:var(--bg); width:100%; max-width:640px; max-height:92vh; overflow:auto; border-radius:18px 18px 0 0; padding:14px 14px calc(20px + env(safe-area-inset-bottom)); }
+  .sheet .hd { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .sheet .hd b { font-size:17px; }
+  table.lines { width:100%; border-collapse:collapse; font-size:13px; }
+  table.lines td, table.lines th { padding:7px 4px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+  table.lines th { color:var(--muted); font-weight:600; font-size:12px; }
+  table.lines .r { text-align:right; white-space:nowrap; }
+  .kv { display:grid; grid-template-columns:110px 1fr; gap:4px 8px; font-size:14px; }
+  .kv span:nth-child(odd) { color:var(--muted); }
+  .acts { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  .acts .btn { flex:1 1 140px; }
+  .pick { position:relative; }
+  .pick .list { position:absolute; left:0; right:0; top:100%; background:#fff; border:1px solid var(--line); border-radius:10px; max-height:260px; overflow:auto; z-index:20; box-shadow:0 6px 20px rgba(0,0,0,.12); }
+  .pick .it { padding:9px 11px; border-bottom:1px solid #f3f4f6; cursor:pointer; font-size:14px; }
+  .pick .it small { color:var(--muted); display:block; }
+  .pick .it:hover, .pick .it:active { background:#fdf2f3; }
+  .line { background:#fff; border:1px solid var(--line); border-radius:12px; padding:10px; margin:8px 0; }
+  .line .top { display:flex; justify-content:space-between; gap:8px; }
+  .line .top b { font-size:14px; }
+  .hint { font-size:12px; color:var(--muted); margin-top:4px; }
+  .seg { display:flex; border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  .seg button { flex:1; border:0; background:#fff; padding:10px 6px; font-size:14px; cursor:pointer; }
+  .seg button.on { background:var(--pri); color:#fff; font-weight:700; }
+  .total { display:flex; justify-content:space-between; font-weight:800; font-size:17px; padding:10px 2px; }
+  .pushrow { display:flex; align-items:center; gap:10px; font-size:13px; background:#fff7ed; border:1px solid #fed7aa; border-radius:12px; padding:9px 11px; margin-top:10px; }
+  .pushrow .txt { flex:1; }
+  .tally { width:92px; padding:6px 8px; font-size:15px; text-align:right; }
+  .hidden { display:none !important; }
+  .sum { display:flex; gap:8px; font-size:13px; color:var(--muted); margin:4px 2px; }
+  .sum b { color:var(--ink); }
+  a { color:var(--pri); }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <img class="logo" alt="PRO" src="logo-white.png" onerror="this.onerror=function(){this.style.display='none'};this.src='https://www.profoods.id/assets/img/logo-white.png'">
+    <div class="t"><b>PRO Order</b><span id="who">—</span></div>
+    <button id="refreshBtn" title="Muat ulang">⟳</button>
+  </header>
+  <div id="pushRow" class="pushrow hidden"></div>
+
+  <!-- Activation -->
+  <div id="actCard" class="card hidden">
+    <b>Aktifkan HP ini</b>
+    <p id="actText" class="hint" style="font-size:14px"></p>
+    <input id="actCode" autocomplete="off" autocapitalize="off" placeholder="Tempel link aktivasi dari admin">
+    <button id="actBtn" class="btn pri block" style="margin-top:10px">Aktifkan</button>
+  </div>
+
+  <div id="main" class="hidden">
+    <div class="tabs" id="tabs"></div>
+    <div id="view"></div>
+  </div>
+</div>
+<div id="sheet" class="sheet hidden"><div class="in" id="sheetIn"></div></div>
+<div id="busy" class="busy hidden">Memuat…</div>
+<div id="msg" class="msg hidden"></div>
+
+<script>
+const API_URL = '__API_URL__';
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const rp = n => 'Rp ' + Math.round(Number(n) || 0).toLocaleString('id-ID');
+const num = n => (n == null || n === '' ? '' : Number(n).toLocaleString('id-ID', { maximumFractionDigits: 2 }));
+const STATUS_ID = { Submitted: 'Menunggu konfirmasi', Confirmed: 'Menunggu approval', Approved: 'Di-approve', Delivered: 'Terkirim', Cancelled: 'Batal' };
+const ICON_SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
+
+let AUTH = null, ME = null, REFS = null, DATA = { orders: [], newCustomers: [] };
+let TAB = null, lastLoad = 0;
+const UI = {};   // per-tab list state: {q, status, sort, wh}
+
+/* ---------- plumbing ---------- */
+async function run(action, ...args) {
+  let res;
+  try { res = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: action, args: args }) }); }
+  catch (e) { throw new Error('Tidak ada koneksi internet. Coba lagi.'); }
+  const j = await res.json();
+  if (!j.ok) throw new Error(j.error || 'Gagal');
+  return j.data;
+}
+function store(k, v) { try { if (v !== undefined) localStorage.setItem(k, v); return localStorage.getItem(k); } catch (e) { return null; } }
+let msgT;
+function msg(html, kind) { const m = $('msg'); m.className = 'msg ' + (kind || 'ok'); m.innerHTML = html; clearTimeout(msgT); msgT = setTimeout(() => m.classList.add('hidden'), kind === 'err' ? 7000 : 3500); }
+function busy(on, t) { $('busy').textContent = t || 'Memuat…'; $('busy').classList.toggle('hidden', !on); }
+function errText(e) { return esc(e && e.message || e); }
+function authFailed(e) { if (/Sesi tidak valid|Belum login|sudah tidak aktif/.test(String(e && e.message))) { store('order_auth', ''); showActivate('', errText(e)); } }
+function fmtD(iso) { if (!iso) return ''; const d = new Date(iso.length === 10 ? iso + 'T00:00:00+07:00' : iso); return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', timeZone: 'Asia/Jakarta' }); }
+function fmtDT(iso) { if (!iso) return ''; return new Date(iso).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' }); }
+function todayYmd(add) { const d = new Date(Date.now() + 7 * 3600e3 + (add || 0) * 864e5); return d.toISOString().slice(0, 10); }
+function nameOf(email) { const u = (DATA.users || []).find(x => x.email === email); return u ? u.name : (email || '').split('@')[0]; }
+
+/* ---------- roles & tabs ---------- */
+const isAdmin = () => ['Sales Admin', 'Manager', 'Owner'].includes(ME.role);
+const isMgr = () => ['Manager', 'Owner'].includes(ME.role);
+const isWh = () => ME.role === 'Warehouse' || isAdmin();
+
+function tabsFor() {
+  const o = DATA.orders, nc = DATA.newCustomers;
+  const T = [];
+  const cnt = f => o.filter(f).length;
+  if (ME.role === 'Sales') {
+    T.push({ id: 'new', label: '+ Order Baru' });
+    T.push({ id: 'mine', label: 'Order Saya' });
+  }
+  if (ME.role === 'Sales Admin' || ME.role === 'Owner') T.push({ id: 'confirm', label: 'Konfirmasi', n: cnt(x => x.status === 'Submitted') });
+  if (isMgr()) T.push({ id: 'approve', label: 'Approve', n: cnt(x => x.status === 'Confirmed') });
+  if (isWh()) T.push({ id: 'prepare', label: 'Siapkan', n: ME.role === 'Warehouse' ? cnt(x => x.status === 'Approved') : 0 });
+  if (isAdmin()) {
+    T.push({ id: 'enter', label: 'Input Data', n: cnt(x => ['Approved', 'Delivered'].includes(x.status) && !x.entered) });
+    T.push({ id: 'customers', label: 'Pelanggan Baru', n: nc.filter(c => (ME.role === 'Sales Admin' && c.status === 'Pending') || (isMgr() && c.status === 'Confirmed')).length });
+    T.push({ id: 'all', label: 'Semua Order' });
+    T.push({ id: 'new', label: '+ Order' });
+  }
+  if (isWh()) T.push({ id: 'plan', label: 'Rekap Produksi' });
+  return T;
+}
+
+function renderTabs() {
+  const T = tabsFor();
+  if (!TAB || !T.some(t => t.id === TAB)) TAB = T[0].id;
+  $('tabs').innerHTML = T.map(t => '<button class="tab' + (t.id === TAB ? ' on' : '') + '" data-t="' + t.id + '">' + esc(t.label) +
+    (t.n ? '<span class="n">' + t.n + '</span>' : '') + '</button>').join('');
+  $('tabs').querySelectorAll('.tab').forEach(b => b.onclick = () => { TAB = b.dataset.t; render(); });
+}
+
+function render() {
+  renderTabs();
+  const v = $('view');
+  if (TAB === 'new') return renderForm(null);
+  if (TAB === 'customers') return renderCustomers();
+  if (TAB === 'plan') return renderPlan();
+  const pre = {
+    mine: { title: 'Order Saya', base: o => true, statuses: ['Semua', 'Submitted', 'Confirmed', 'Approved', 'Delivered', 'Cancelled'], sort: 'new' },
+    confirm: { title: 'Perlu konfirmasi', base: o => o.status === 'Submitted', sort: 'deliv' },
+    approve: { title: 'Perlu approval', base: o => o.status === 'Confirmed', sort: 'deliv' },
+    prepare: { title: 'Siapkan & tally', base: o => o.status === 'Approved', sort: 'deliv' },
+    enter: { title: 'Belum diinput ke data internal', base: o => ['Approved', 'Delivered'].includes(o.status) && !o.entered, sort: 'deliv' },
+    all: { title: 'Semua order', base: o => true, statuses: ['Semua', 'Submitted', 'Confirmed', 'Approved', 'Delivered', 'Cancelled'], sort: 'new' },
+  }[TAB];
+  const st = UI[TAB] = UI[TAB] || { q: '', status: 'Semua', sort: pre.sort, wh: 'Semua' };
+  v.innerHTML = '<div class="tools"><div class="row"><div class="search">' + ICON_SEARCH +
+    '<input id="q" type="search" placeholder="Cari pelanggan, no. order, sales, produk…" value="' + esc(st.q) + '"></div>' +
+    '<select id="sort"><option value="new">Terbaru</option><option value="old">Terlama</option><option value="deliv">Tgl kirim</option><option value="val">Nilai terbesar</option><option value="cust">Pelanggan A–Z</option></select></div>' +
+    '<div class="chips" id="chips"></div></div><div class="sum" id="sum"></div><div id="list"></div>';
+  $('sort').value = st.sort;
+  const chips = [];
+  (pre.statuses || []).forEach(s => chips.push({ k: 'status', v: s, l: s === 'Semua' ? 'Semua status' : STATUS_ID[s] }));
+  if (isAdmin() || ME.role === 'Warehouse') ['Semua', 'Nambo', 'Bandung'].forEach(w => chips.push({ k: 'wh', v: w, l: w === 'Semua' ? 'Semua gudang' : w }));
+  $('chips').innerHTML = chips.map(c => '<button class="chip' + (st[c.k] === c.v ? ' on' : '') + '" data-k="' + c.k + '" data-v="' + c.v + '">' + esc(c.l) + '</button>').join('');
+  $('chips').querySelectorAll('.chip').forEach(b => b.onclick = () => { st[b.dataset.k] = b.dataset.v; render(); });
+  $('q').oninput = e => { st.q = e.target.value; drawList(pre, st); };
+  $('sort').onchange = e => { st.sort = e.target.value; drawList(pre, st); };
+  drawList(pre, st);
+}
+
+function drawList(pre, st) {
+  const q = st.q.trim().toLowerCase();
+  let list = DATA.orders.filter(pre.base)
+    .filter(o => st.status === 'Semua' || o.status === st.status)
+    .filter(o => st.wh === 'Semua' || o.wh === st.wh)
+    .filter(o => !q || [o.cust, o.id, o.rep, o.outlet, o.newOutlet, o.notes].concat(o.lines.map(l => l.name + ' ' + l.sku)).join(' ').toLowerCase().includes(q));
+  const by = {
+    new: (a, b) => (b.date || '').localeCompare(a.date || ''), old: (a, b) => (a.date || '').localeCompare(b.date || ''),
+    deliv: (a, b) => (a.delivery || '').localeCompare(b.delivery || '') || (a.date || '').localeCompare(b.date || ''),
+    val: (a, b) => b.total - a.total, cust: (a, b) => a.cust.localeCompare(b.cust),
+  }[st.sort];
+  list.sort(by);
+  $('sum').innerHTML = '<span><b>' + list.length + '</b> order</span><span>·</span><span>Total <b>' + rp(list.reduce((s, o) => s + o.total, 0)) + '</b></span>';
+  const today = todayYmd();
+  $('list').innerHTML = list.length ? list.slice(0, 300).map(o =>
+    '<div class="ord st-' + o.status + '" data-id="' + o.id + '"><div class="l1"><span>' + esc(o.cust) + '</span><span class="v">' + rp(o.total) + '</span></div>' +
+    '<div class="l2">' + esc(o.id) + ' · ' + esc(o.rep) + ' · ' + esc(o.wh) + '</div>' +
+    '<div class="l2">Kirim <b style="color:' + (o.delivery && o.delivery < today && ['Submitted', 'Confirmed', 'Approved'].includes(o.status) ? 'var(--err)' : 'inherit') + '">' + fmtD(o.delivery) + '</b>' +
+    ' · order ' + fmtDT(o.date) + ' <span class="pill ' + o.status + '">' + STATUS_ID[o.status] + '</span>' +
+    (o.entered ? ' <span class="pill done">Sudah input</span>' : '') + (o.custType === 'New' ? ' <span class="pill Pending">Pelanggan baru</span>' : '') + '</div></div>'
+  ).join('') : '<div class="empty">Tidak ada order' + (q ? ' yang cocok dengan "' + esc(st.q) + '"' : '') + '.</div>';
+  $('list').querySelectorAll('.ord').forEach(d => d.onclick = () => openOrder(d.dataset.id));
+}
+
+/* ---------- order detail ---------- */
+function openSheet(html) { $('sheetIn').innerHTML = html; $('sheet').classList.remove('hidden'); $('sheet').scrollTop = 0; }
+function closeSheet() { $('sheet').classList.add('hidden'); $('sheetIn').innerHTML = ''; }
+$('sheet').onclick = e => { if (e.target.id === 'sheet') closeSheet(); };
+
+function openOrder(id) {
+  const o = DATA.orders.find(x => x.id === id);
+  if (!o) return;
+  const own = o.repEmail === ME.email;
+  const tallyOn = isWh() && ['Approved', 'Delivered'].includes(o.status);
+  const nc = o.newReq ? DATA.newCustomers.find(c => c.id === o.newReq) : null;
+  let h = '<div class="hd"><b>' + esc(o.cust) + '</b><button class="btn sec" id="xBtn">Tutup</button></div>' +
+    '<div class="card"><div class="kv">' +
+    '<span>No. order</span><span>' + esc(o.id) + ' <span class="pill ' + o.status + '">' + STATUS_ID[o.status] + '</span></span>' +
+    '<span>Sales</span><span>' + esc(o.rep) + '</span>' +
+    '<span>Outlet</span><span>' + esc(o.outlet || o.newOutlet || '-') + (o.newOutlet && o.outlet ? ' (baru: ' + esc(o.newOutlet) + ')' : '') + '</span>' +
+    '<span>Alamat</span><span>' + esc(o.address || '-') + '</span>' +
+    '<span>Kirim</span><span><b>' + fmtD(o.delivery) + '</b> · ' + esc(o.wh) + '</span>' +
+    '<span>Bayar</span><span>' + esc(o.pay || '-') + (o.pay === 'Credit' && o.top != null ? ' · ' + o.top + ' hari' : '') + ' · ' + esc(o.type) + '</span>' +
+    (o.notes ? '<span>Catatan</span><span>' + esc(o.notes) + '</span>' : '') +
+    (o.reason ? '<span>Alasan batal</span><span>' + esc(o.reason) + '</span>' : '') +
+    (nc ? '<span>Pelanggan baru</span><span><span class="pill ' + nc.status + '">' + esc(nc.status) + '</span> ' + (nc.assigned ? esc(nc.assigned) : '') + '</span>' : '') +
+    '<span>Riwayat</span><span>Dibuat ' + fmtDT(o.date) + (o.confirmedBy ? '<br>Konfirmasi ' + esc(nameOf(o.confirmedBy)) + ' ' + fmtDT(o.confirmedAt) : '') +
+    (o.approvedBy ? '<br>Approve ' + esc(nameOf(o.approvedBy)) + ' ' + fmtDT(o.approvedAt) : '') + (o.entered ? '<br>Sudah diinput ke data internal' : '') + '</span>' +
+    '</div></div><div class="card"><table class="lines"><tr><th>Produk</th><th class="r">Qty</th>' + (tallyOn ? '<th class="r">Tally (kg)</th>' : '<th class="r">Harga</th>') + '<th class="r">Total</th></tr>' +
+    o.lines.map(l => '<tr><td>' + esc(l.name) + '<div class="hint">' + esc(l.sku) + (l.kgAct != null && !tallyOn ? ' · tally ' + num(l.kgAct) + ' kg' : '') + (l.note ? ' · ' + esc(l.note) : '') + '</div></td>' +
+      '<td class="r">' + num(l.qty) + ' ' + esc(l.unit) + (l.unit === 'Pack' && l.kgEst ? '<div class="hint">≈' + num(l.kgEst) + ' kg</div>' : '') + '</td>' +
+      (tallyOn ? '<td class="r"><input class="tally" inputmode="decimal" data-line="' + l.id + '" value="' + (l.kgAct == null ? '' : l.kgAct) + '" placeholder="kg"></td>'
+               : '<td class="r">' + num(l.price) + (l.last && l.last !== l.price ? '<div class="hint">terakhir ' + num(l.last) + '</div>' : '') + '</td>') +
+      '<td class="r">' + num(l.total) + '</td></tr>').join('') +
+    '</table><div class="total"><span>Total</span><span>' + rp(o.total) + '</span></div>' +
+    (tallyOn ? '<div class="hint">Isi berat aktual (kg) per produk; tersimpan otomatis. Setelah semua terisi, tekan <b>Tandai Terkirim</b>.</div>' : '') + '</div>';
+  const A = [];
+  if (o.status === 'Submitted' && isAdmin()) A.push(['confirm', 'Konfirmasi', 'pri']);
+  if (o.status === 'Confirmed' && isMgr()) A.push(['approve', 'Approve', 'pri']);
+  if (o.status === 'Approved' && isWh()) A.push(['deliver', 'Tandai Terkirim', 'ok']);
+  if (['Approved', 'Delivered'].includes(o.status) && isAdmin()) A.push(o.entered ? ['unenter', 'Batal tandai input', 'sec'] : ['entered', 'Tandai Sudah Input', 'ok']);
+  if ((o.status === 'Submitted' && (own || isAdmin())) || (o.status === 'Confirmed' && isAdmin()) || (o.status === 'Approved' && isMgr())) A.push(['edit', 'Ubah', 'sec']);
+  if ((o.status === 'Submitted' && own) || (['Submitted', 'Confirmed', 'Approved'].includes(o.status) && isAdmin())) A.push(['cancel', 'Batalkan', 'warn']);
+  if (o.status === 'Cancelled' && isMgr()) A.push(['reopen', 'Buka lagi', 'sec']);
+  if (A.length) h += '<div class="acts">' + A.map(a => '<button class="btn ' + a[2] + '" data-a="' + a[0] + '">' + a[1] + '</button>').join('') + '</div>';
+  openSheet(h);
+  $('xBtn').onclick = closeSheet;
+  $('sheetIn').querySelectorAll('[data-a]').forEach(b => b.onclick = () => orderAction(o, b.dataset.a));
+  $('sheetIn').querySelectorAll('.tally').forEach(inp => inp.onchange = async () => {
+    const v = inp.value.trim().replace(',', '.');
+    if (v && !(Number(v) >= 0)) { msg('Isi angka kg yang benar.', 'err'); return; }
+    try {
+      inp.style.background = '#fef3c7';
+      await run('saveTally', AUTH, inp.dataset.line, v === '' ? '' : Number(v));
+      inp.style.background = '#dcfce7';
+      const l = o.lines.find(x => x.id === inp.dataset.line); l.kgAct = v === '' ? null : Number(v);
+      l.billQty = l.kgAct != null ? l.kgAct : l.qty; l.total = o.type === 'Sample' ? 0 : l.billQty * l.price;
+      o.total = o.lines.reduce((s, x) => s + x.total, 0);
+    } catch (e) { inp.style.background = '#fee2e2'; msg(errText(e), 'err'); }
+  });
+}
+
+async function orderAction(o, a) {
+  if (a === 'edit') { closeSheet(); TAB = 'new'; renderTabs(); return renderForm(o); }
+  let reason = '';
+  if (a === 'cancel') { reason = prompt('Alasan pembatalan order ' + o.id + ':'); if (!reason) return; }
+  if (a === 'deliver' && o.lines.some(l => l.kgAct == null)) {
+    // tally inputs might have just been typed — give the change events a moment
+    await new Promise(r => setTimeout(r, 400));
+    if (o.lines.some(l => l.kgAct == null)) { msg('Isi tally (kg) untuk semua produk dulu.', 'err'); return; }
+  }
+  const label = { confirm: 'Konfirmasi', approve: 'Approve', deliver: 'Tandai terkirim', entered: 'Tandai sudah input', unenter: 'Batal tandai', cancel: 'Batalkan', reopen: 'Buka lagi' }[a];
+  try {
+    busy(true, label + '…');
+    await run('setStatus', AUTH, o.id, a, reason);
+    closeSheet(); msg(label + ' berhasil: ' + esc(o.cust), 'ok');
+    await load(true);
+  } catch (e) { msg(errText(e), 'err'); authFailed(e); }
+  finally { busy(false); }
+}
+
+/* ---------- order form ---------- */
+let F = null;   // form state
+function renderForm(edit) {
+  const lastWh = store('order_wh') || ME.warehouse;
+  F = edit ? {
+    id: edit.id, custType: edit.custType === 'New' ? 'New' : 'Existing', custId: edit.custId, custName: edit.cust, outlet: edit.outlet, newOutlet: edit.newOutlet,
+    address: edit.address, delivery: edit.delivery, type: edit.type || 'Regular', pay: edit.pay || 'COD', top: edit.top, wh: edit.wh, notes: edit.notes,
+    newCustomer: edit.newReq ? Object.assign({ locked: true }, DATA.newCustomers.find(c => c.id === edit.newReq) || {}) : {},
+    lines: edit.lines.map(l => ({ id: l.id, sku: l.sku, name: l.name, unit: l.unit, qty: l.qty, price: l.price, last: l.last, note: l.note, pack: l.pack })),
+  } : { custType: 'Existing', custId: '', custName: '', outlet: '', newOutlet: '', address: '', delivery: todayYmd(1), type: 'Regular', pay: 'COD', top: null,
+        wh: lastWh, notes: '', newCustomer: {}, lines: [] };
+  F.prices = {};
+  if (F.custName && F.custType === 'Existing') loadPrices();
+  drawForm();
+  if (!edit) getLocation();
+}
+
+function drawForm() {
+  const v = $('view');
+  const c = REFS.customers.find(x => x[0] === F.custId);
+  const outlets = F.custId ? REFS.outlets.filter(o => o[1] === F.custId) : [];
+  const nc = F.newCustomer;
+  if (c && F.outlet !== '__new' && !outlets.some(o => o[0] === F.outlet)) {
+    if (outlets.length) { F.outlet = outlets[0][0]; if (!F.address) F.address = outlets[0][3]; } else F.outlet = '__new';
+  }
+  v.innerHTML = '<div class="card"><b>' + (F.id ? 'Ubah order ' + esc(F.id) : 'Order baru') + '</b>' +
+    (F.id ? '' : '<label>Pelanggan</label><div class="seg" id="ctype"><button data-v="Existing">Pelanggan lama</button><button data-v="New">Pelanggan baru</button></div>') +
+    (F.custType === 'Existing' ? (
+      '<label>Cari pelanggan</label><div class="pick"><input id="custQ" placeholder="Ketik nama pelanggan…" value="' + esc(c ? c[1] : '') + '" autocomplete="off"><div class="list hidden" id="custList"></div></div>' +
+      (c ? '<div class="hint">' + esc(c[0]) + ' · ' + esc(c[2]) + (c[3] ? ' · sales: ' + esc(c[3]) : '') + (c[4] != null ? ' · ToP ' + c[4] + ' hari' : '') + '</div>' : '') +
+      (c ? '<label>Outlet / titik kirim</label><select id="outlet">' + outlets.map(o => '<option value="' + esc(o[0]) + '">' + esc(o[2]) + '</option>').join('') +
+        '<option value="__new">+ Outlet baru…</option></select>' +
+        (F.outlet === '__new' ? '<label>Nama outlet baru</label><input id="newOutlet" value="' + esc(F.newOutlet) + '">' : '') : '')
+    ) : (
+      nc.locked ? '<div class="hint">Pelanggan baru: <b>' + esc(nc.business) + '</b> (' + esc(nc.status) + ')</div>' :
+      '<label>Nama usaha</label><input id="nc_business" value="' + esc(nc.business || '') + '">' +
+      '<div class="grid2"><div><label>Nama PIC</label><input id="nc_pic" value="' + esc(nc.pic || '') + '"></div>' +
+      '<div><label>No. HP PIC</label><input id="nc_phone" inputmode="tel" value="' + esc(nc.phone || '') + '"></div></div>' +
+      '<div class="grid2"><div><label>Kategori</label><select id="nc_category">' + ['Restaurant', 'Manufacture', 'Wet Market', 'Koperasi', 'Retail', 'Distributor', 'Other']
+        .map(x => '<option' + (nc.category === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' +
+      '<div><label>Nama outlet</label><input id="nc_outletName" value="' + esc(nc.outletName || '') + '" placeholder="sama dengan nama usaha"></div></div>' +
+      '<div class="grid2"><div><label>NPWP (opsional)</label><input id="nc_npwp" value="' + esc(nc.npwp || '') + '"></div>' +
+      '<div><label>NIB (opsional)</label><input id="nc_nib" value="' + esc(nc.nib || '') + '"></div></div>' +
+      '<label>Foto depan toko (opsional)</label><input id="nc_photo" type="file" accept="image/*" capture="environment">' +
+      '<div class="hint">Titik peta diambil otomatis dari lokasi HP saat ini' + (nc.mapPin ? ': ' + esc(nc.mapPin) : '') + '.</div>'
+    )) +
+    '<label>Alamat kirim</label><textarea id="address">' + esc(F.address) + '</textarea>' +
+    '<div class="grid2"><div><label>Tanggal kirim</label><input id="delivery" type="date" value="' + esc(F.delivery) + '"></div>' +
+    '<div><label>Gudang</label><select id="wh"><option>Nambo</option><option>Bandung</option></select></div></div>' +
+    '<div class="grid2"><div><label>Pembayaran</label><select id="pay"><option>CBD</option><option>COD</option><option>Credit</option></select></div>' +
+    '<div><label>Jenis order</label><select id="type"><option>Regular</option><option>Sample</option><option>Replacement</option></select></div></div>' +
+    (F.pay === 'Credit' ? '<label>ToP (hari)</label><input id="top" inputmode="numeric" value="' + esc(F.top != null ? F.top : (c && c[4] != null ? c[4] : '')) + '">' : '') +
+    '<label>Catatan</label><textarea id="notes" placeholder="mis. tally mendekati 30 kg, jam kirim…">' + esc(F.notes) + '</textarea></div>' +
+    '<div class="card"><b>Produk</b><div id="lines"></div>' +
+    '<label>Tambah produk</label><div class="pick"><input id="prodQ" placeholder="Ketik nama produk atau SKU…" autocomplete="off"><div class="list hidden" id="prodList"></div></div>' +
+    '<div class="total"><span>Total</span><span id="ftotal"></span></div></div>' +
+    '<div class="row"><button class="btn sec" id="fCancel">Batal</button><button class="btn pri" id="fSave">' + (F.id ? 'Simpan perubahan' : 'Kirim order') + '</button></div>';
+
+  if (!F.id) $('ctype').querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.v === F.custType); b.onclick = () => { readForm(); F.custType = b.dataset.v; drawForm(); }; });
+  $('wh').value = F.wh; $('pay').value = F.pay; $('type').value = F.type;
+  $('pay').onchange = () => { readForm(); drawForm(); };
+  $('type').onchange = () => { readForm(); drawLines(); };
+  if ($('outlet')) {
+    $('outlet').value = F.outlet;
+    $('outlet').onchange = () => {
+      readForm(); const o = REFS.outlets.find(x => x[0] === F.outlet);
+      if (o) F.address = o[3]; drawForm();
+    };
+  }
+  if ($('custQ')) picker($('custQ'), $('custList'), q => {
+    const t = q.toLowerCase().split(/\s+/).filter(Boolean);
+    return REFS.customers.filter(x => t.every(w => (x[1] + ' ' + x[0]).toLowerCase().includes(w))).slice(0, 40)
+      .map(x => ({ v: x[0], h: esc(x[1]) + '<small>' + esc(x[0]) + ' · ' + esc(x[2]) + (x[3] ? ' · ' + esc(x[3]) : '') + '</small>' }));
+  }, id => {
+    readForm(); const cc = REFS.customers.find(x => x[0] === id);
+    F.custId = id; F.custName = cc[1]; F.outlet = ''; F.newOutlet = ''; F.address = ''; F.top = null;
+    if (cc[4] && !F.id) F.pay = 'Credit';
+    loadPrices(); drawForm();
+  });
+  picker($('prodQ'), $('prodList'), q => {
+    const t = q.toLowerCase().split(/\s+/).filter(Boolean);
+    return REFS.products.filter(x => t.every(w => (x[1] + ' ' + x[0]).toLowerCase().includes(w))).slice(0, 40)
+      .map(x => ({ v: x[0], h: esc(x[1]) + '<small>' + esc(x[0]) + ' · ' + esc(x[2]) + (x[3] ? ' · pack ' + num(x[3]) + ' kg' : '') +
+        (F.prices[x[0]] ? ' · terakhir ' + rp(F.prices[x[0]]) : '') + '</small>' }));
+  }, sku => {
+    readForm(); const p = REFS.products.find(x => x[0] === sku);
+    F.lines.push({ sku: sku, name: p[1], unit: p[3] ? 'Pack' : 'Kg', pack: p[3], qty: '', price: F.prices[sku] || '', last: F.prices[sku] || null, note: '' });
+    $('prodQ').value = ''; drawLines();
+    const qs = $('lines').querySelectorAll('.lq'); if (qs.length) qs[qs.length - 1].focus();
+  });
+  $('fCancel').onclick = () => { F = null; TAB = tabsFor().find(t => t.id !== 'new').id; render(); };
+  $('fSave').onclick = saveForm;
+  drawLines();
+}
+
+function drawLines() {
+  const sample = ($('type') && $('type').value) === 'Sample';
+  $('lines').innerHTML = F.lines.length ? F.lines.map((l, i) =>
+    '<div class="line"><div class="top"><b>' + esc(l.name) + '</b><button class="btn ghost" data-del="' + i + '">Hapus</button></div>' +
+    '<div class="hint">' + esc(l.sku) + (l.pack ? ' · pack ' + num(l.pack) + ' kg' : '') + (l.last ? ' · harga terakhir ' + rp(l.last) : '') + '</div>' +
+    '<div class="row" style="margin-top:6px"><div><label style="margin-top:0">Qty</label><input class="lq" data-i="' + i + '" inputmode="decimal" value="' + esc(l.qty) + '"></div>' +
+    '<div><label style="margin-top:0">Satuan</label><select class="lu" data-i="' + i + '"><option>Kg</option><option>Pack</option></select></div>' +
+    '<div><label style="margin-top:0">Harga / ' + esc(l.unit) + '</label><input class="lp" data-i="' + i + '" inputmode="numeric" value="' + esc(l.price) + '"' + (sample ? ' placeholder="sample: 0"' : '') + '></div></div>' +
+    '<div class="hint" id="lt' + i + '"></div></div>').join('') : '<div class="hint">Belum ada produk.</div>';
+  $('lines').querySelectorAll('.lu').forEach(s => { s.value = F.lines[s.dataset.i].unit; s.onchange = () => { F.lines[s.dataset.i].unit = s.value; readLines(); drawLines(); }; });
+  $('lines').querySelectorAll('.lq,.lp').forEach(inp => inp.oninput = () => { readLines(); lineTotals(); });
+  $('lines').querySelectorAll('[data-del]').forEach(b => b.onclick = () => { readLines(); F.lines.splice(Number(b.dataset.del), 1); drawLines(); });
+  lineTotals();
+}
+function parseNum(s) { s = String(s == null ? '' : s).trim(); if (!s) return null; s = s.replace(/\s/g, ''); if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); s = s.replace(',', '.'); const n = Number(s); return isNaN(n) ? null : n; }
+function readLines() {
+  $('lines').querySelectorAll('.lq').forEach(inp => { F.lines[inp.dataset.i].qty = inp.value; });
+  $('lines').querySelectorAll('.lp').forEach(inp => { F.lines[inp.dataset.i].price = inp.value; });
+}
+function lineTotals() {
+  const sample = ($('type') && $('type').value) === 'Sample';
+  let tot = 0;
+  F.lines.forEach((l, i) => {
+    const q = parseNum(l.qty) || 0, p = parseNum(l.price) || 0, t = sample ? 0 : q * p; tot += t;
+    const kg = l.unit === 'Pack' && l.pack ? ' (≈' + num(q * l.pack) + ' kg)' : (l.unit === 'Kg' && l.pack ? ' (≈' + num(q / l.pack) + ' pack)' : '');
+    const el = $('lt' + i); if (el) el.innerHTML = 'Subtotal <b>' + rp(t) + '</b>' + kg + (l.last && p && p < l.last ? ' · <span style="color:var(--warn)">di bawah harga terakhir</span>' : '');
+  });
+  $('ftotal').textContent = rp(tot);
+}
+function readForm() {
+  const g = id => $(id) ? $(id).value : undefined;
+  if (g('address') !== undefined) F.address = g('address');
+  if (g('delivery') !== undefined) F.delivery = g('delivery');
+  if (g('wh') !== undefined) F.wh = g('wh');
+  if (g('pay') !== undefined) F.pay = g('pay');
+  if (g('type') !== undefined) F.type = g('type');
+  if (g('top') !== undefined) F.top = parseNum(g('top'));
+  if (g('notes') !== undefined) F.notes = g('notes');
+  if (g('outlet') !== undefined) F.outlet = g('outlet');
+  if (g('newOutlet') !== undefined) F.newOutlet = g('newOutlet');
+  ['business', 'pic', 'phone', 'category', 'outletName', 'npwp', 'nib'].forEach(k => { const v = g('nc_' + k); if (v !== undefined) F.newCustomer[k] = v; });
+  if ($('lines')) readLines();
+}
+async function loadPrices() {
+  try { F.prices = await run('lastPrices', AUTH, F.custName) || {}; F.lines.forEach(l => { if (F.prices[l.sku]) { l.last = F.prices[l.sku]; if (!l.price) l.price = l.last; } }); if ($('lines')) drawLines(); }
+  catch (e) {}
+}
+function getLocation() {
+  if (!navigator.geolocation) return;
+  navigator.geolocation.getCurrentPosition(p => { F && (F.location = p.coords.latitude.toFixed(6) + ', ' + p.coords.longitude.toFixed(6)); if (F && !F.newCustomer.mapPin) F.newCustomer.mapPin = F.location; },
+    () => {}, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+}
+function picker(inp, box, search, choose) {
+  let items = [];
+  const show = () => {
+    const q = inp.value.trim();
+    if (q.length < 1) { box.classList.add('hidden'); return; }
+    items = search(q);
+    box.innerHTML = items.length ? items.map((x, i) => '<div class="it" data-i="' + i + '">' + x.h + '</div>').join('') : '<div class="it">Tidak ditemukan</div>';
+    box.classList.remove('hidden');
+    box.querySelectorAll('[data-i]').forEach(d => d.onmousedown = d.ontouchstart = ev => { ev.preventDefault(); box.classList.add('hidden'); choose(items[d.dataset.i].v); });
+  };
+  inp.oninput = show; inp.onfocus = show;
+  inp.onblur = () => setTimeout(() => box.classList.add('hidden'), 200);
+}
+function photoData(file) {
+  return new Promise(res => {
+    if (!file) return res('');
+    const img = new Image(), fr = new FileReader();
+    fr.onload = () => { img.onload = () => { const s = Math.min(1, 1280 / Math.max(img.width, img.height)); const c = document.createElement('canvas');
+      c.width = img.width * s; c.height = img.height * s; c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); res(c.toDataURL('image/jpeg', 0.8)); };
+      img.onerror = () => res(''); img.src = fr.result; };
+    fr.readAsDataURL(file);
+  });
+}
+async function saveForm() {
+  readForm();
+  const p = {
+    id: F.id, custType: F.custType, custId: F.custId, outlet: F.outlet === '__new' ? '' : F.outlet, newOutlet: F.outlet === '__new' ? F.newOutlet : (F.newOutlet || ''),
+    address: F.address, delivery: F.delivery, type: F.type, pay: F.pay, top: F.top, wh: F.wh, notes: F.notes, location: F.location || '',
+    newCustomer: Object.assign({}, F.newCustomer, { payment: F.pay }),
+    lines: F.lines.map(l => ({ id: l.id, sku: l.sku, unit: l.unit, qty: parseNum(l.qty), price: F.type === 'Sample' ? (parseNum(l.price) || 0) : parseNum(l.price), last: l.last, note: l.note })),
+  };
+  if (p.custType === 'Existing' && !p.custId) return msg('Pilih pelanggan dulu.', 'err');
+  if (p.custType === 'Existing' && F.outlet === '__new' && !F.newOutlet.trim()) return msg('Isi nama outlet baru.', 'err');
+  if (p.custType === 'New' && !F.newCustomer.locked && !(F.newCustomer.business || '').trim()) return msg('Isi nama usaha pelanggan baru.', 'err');
+  if (!p.address.trim()) return msg('Isi alamat kirim.', 'err');
+  if (!p.delivery) return msg('Isi tanggal kirim.', 'err');
+  if (!p.lines.length) return msg('Tambahkan minimal 1 produk.', 'err');
+  const bad = p.lines.find(l => !(l.qty > 0) || (F.type !== 'Sample' && !(l.price > 0)));
+  if (bad) return msg('Lengkapi qty dan harga untuk semua produk.', 'err');
+  try {
+    busy(true, F.id ? 'Menyimpan…' : 'Mengirim order…');
+    if (p.custType === 'New' && !F.newCustomer.locked && $('nc_photo') && $('nc_photo').files[0]) p.newCustomer.photo = await photoData($('nc_photo').files[0]);
+    const r = await run('saveOrder', AUTH, p);
+    store('order_wh', F.wh);
+    msg((F.id ? 'Perubahan tersimpan: ' : 'Order terkirim: ') + esc(r.id), 'ok');
+    F = null; TAB = ME.role === 'Sales' ? 'mine' : 'all';
+    await load(true);
+  } catch (e) { msg(errText(e), 'err'); authFailed(e); }
+  finally { busy(false); }
+}
+
+/* ---------- new customers ---------- */
+function renderCustomers() {
+  const st = UI.customers = UI.customers || { status: isMgr() && ME.role !== 'Owner' ? 'Confirmed' : 'Pending', q: '' };
+  const S = ['Pending', 'Confirmed', 'Approved', 'Rejected', 'Semua'];
+  const L = { Pending: 'Perlu dicek admin', Confirmed: 'Perlu approval manager', Approved: 'Disetujui', Rejected: 'Ditolak', Semua: 'Semua' };
+  const q = st.q.toLowerCase();
+  const list = DATA.newCustomers.filter(c => st.status === 'Semua' || c.status === st.status)
+    .filter(c => !q || (c.business + ' ' + c.pic + ' ' + c.id).toLowerCase().includes(q)).sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+  $('view').innerHTML = '<div class="tools"><div class="search">' + ICON_SEARCH + '<input id="q" type="search" placeholder="Cari nama usaha / PIC…" value="' + esc(st.q) + '"></div>' +
+    '<div class="chips">' + S.map(s => '<button class="chip' + (st.status === s ? ' on' : '') + '" data-v="' + s + '">' + L[s] + '</button>').join('') + '</div></div>' +
+    (list.length ? list.map(c => {
+      const ord = DATA.orders.find(o => o.newReq === c.id);
+      const A = [];
+      if (c.status === 'Pending' && isAdmin()) A.push(['confirm', 'Konfirmasi', 'pri']);
+      if (c.status === 'Confirmed' && isMgr()) A.push(['approve', 'Approve', 'pri']);
+      if (['Pending', 'Confirmed'].includes(c.status) && isAdmin()) A.push(['reject', 'Tolak', 'warn']);
+      return '<div class="card"><div class="l1" style="display:flex;justify-content:space-between"><b>' + esc(c.business) + '</b><span class="pill ' + c.status + '">' + esc(c.status) + '</span></div>' +
+        '<div class="kv" style="margin-top:6px"><span>PIC</span><span>' + esc(c.pic || '-') + (c.phone ? ' · <a href="https://wa.me/' + esc(c.phone.replace(/\D/g, '').replace(/^0/, '62')) + '" target="_blank">' + esc(c.phone) + '</a>' : '') + '</span>' +
+        '<span>Kategori</span><span>' + esc(c.category || '-') + ' · ' + esc(c.payment || '-') + '</span>' +
+        '<span>Outlet</span><span>' + esc(c.outletName || '-') + '</span><span>Alamat</span><span>' + esc(c.address || '-') +
+        (c.mapPin ? ' · <a target="_blank" href="https://maps.google.com/?q=' + encodeURIComponent(c.mapPin) + '">peta</a>' : '') + '</span>' +
+        (c.npwp || c.nib ? '<span>NPWP/NIB</span><span>' + esc(c.npwp || '-') + ' / ' + esc(c.nib || '-') + '</span>' : '') +
+        (/^https?:/.test(c.photo) ? '<span>Foto</span><span><a target="_blank" href="' + esc(c.photo) + '">lihat foto</a></span>' : '') +
+        '<span>Diminta</span><span>' + esc(nameOf(c.by)) + ' · ' + fmtDT(c.at) + '</span>' +
+        (ord ? '<span>Order</span><span><a href="#" data-o="' + esc(ord.id) + '">' + esc(ord.id) + '</a> · ' + rp(ord.total) + '</span>' : '') +
+        (c.assigned ? '<span>ID pelanggan</span><span>' + esc(c.assigned) + '</span>' : '') +
+        (c.note ? '<span>Catatan</span><span>' + esc(c.note) + '</span>' : '') + '</div>' +
+        (A.length ? '<div class="acts">' + A.map(a => '<button class="btn ' + a[2] + '" data-c="' + esc(c.id) + '" data-a="' + a[0] + '">' + a[1] + '</button>').join('') + '</div>' : '') + '</div>';
+    }).join('') : '<div class="empty">Tidak ada permintaan pelanggan baru di sini.</div>') +
+    '<div class="hint" style="text-align:center">Setelah di-approve, pelanggan otomatis masuk Customer Master dalam ±1 jam.</div>';
+  $('view').querySelectorAll('.chip').forEach(b => b.onclick = () => { st.status = b.dataset.v; renderCustomers(); renderTabs(); });
+  $('q').oninput = e => { st.q = e.target.value; renderCustomers(); const q2 = $('q'); q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); };
+  $('view').querySelectorAll('[data-o]').forEach(a => a.onclick = e => { e.preventDefault(); openOrder(a.dataset.o); });
+  $('view').querySelectorAll('[data-c]').forEach(b => b.onclick = async () => {
+    let note = '';
+    if (b.dataset.a === 'reject') { note = prompt('Alasan penolakan:'); if (!note) return; }
+    try { busy(true, 'Menyimpan…'); await run('decideCustomer', AUTH, b.dataset.c, b.dataset.a, note); msg('Tersimpan.', 'ok'); await load(true); }
+    catch (e) { msg(errText(e), 'err'); authFailed(e); } finally { busy(false); }
+  });
+}
+
+/* ---------- production plan ---------- */
+function renderPlan() {
+  const st = UI.plan = UI.plan || { wh: ME.role === 'Warehouse' ? ME.warehouse : 'Semua' };
+  const list = DATA.orders.filter(o => o.status === 'Approved' && (st.wh === 'Semua' || o.wh === st.wh));
+  const g = {};
+  list.forEach(o => o.lines.forEach(l => {
+    const k = o.delivery + '|' + l.name;
+    const kg = l.kgEst != null ? l.kgEst : (l.unit === 'Kg' ? l.qty : 0);
+    g[k] = g[k] || { d: o.delivery, name: l.name, kg: 0, pack: 0, n: 0 };
+    g[k].kg += kg || 0; if (l.unit === 'Pack') g[k].pack += l.qty || 0; g[k].n++;
+  }));
+  const days = {};
+  Object.values(g).forEach(x => { (days[x.d] = days[x.d] || []).push(x); });
+  $('view').innerHTML = '<div class="chips">' + ['Semua', 'Nambo', 'Bandung'].map(w => '<button class="chip' + (st.wh === w ? ' on' : '') + '" data-v="' + w + '">' + (w === 'Semua' ? 'Semua gudang' : w) + '</button>').join('') + '</div>' +
+    (Object.keys(days).length ? Object.keys(days).sort().map(d => '<div class="card"><b>Kirim ' + fmtD(d) + '</b><table class="lines"><tr><th>Produk</th><th class="r">Pack</th><th class="r">Perkiraan kg</th></tr>' +
+      days[d].sort((a, b) => b.kg - a.kg).map(x => '<tr><td>' + esc(x.name) + '<div class="hint">' + x.n + ' order</div></td><td class="r">' + (x.pack ? num(x.pack) : '') + '</td><td class="r"><b>' + num(x.kg) + '</b></td></tr>').join('') +
+      '</table></div>').join('') : '<div class="empty">Tidak ada order yang perlu disiapkan.</div>');
+  $('view').querySelectorAll('.chip').forEach(b => b.onclick = () => { st.wh = b.dataset.v; renderPlan(); });
+}
+
+/* ---------- loading ---------- */
+async function load(force) {
+  if (!force && Date.now() - lastLoad < 20000) return;
+  lastLoad = Date.now();
+  const d = await run('listOrders', AUTH, 60);
+  ME = d.me; DATA = d; DATA.users = DATA.users || [];
+  $('who').textContent = ME.name + ' · ' + ME.role + ' · ' + ME.warehouse;
+  if (!F) render(); else renderTabs();
+}
+
+async function enterApp(a) {
+  AUTH = { token: a.token, device: a.device };
+  $('actCard').classList.add('hidden'); $('main').classList.remove('hidden');
+  if (/[?&]a=/.test(location.search)) history.replaceState(null, '', location.pathname);
+  const want = new URLSearchParams(location.search).get('tab'); if (want) TAB = want;
+  try {
+    busy(true);
+    const cached = store('order_refs');
+    if (cached) { try { const c = JSON.parse(cached); if (Date.now() - c.t < 6 * 3600e3) REFS = c.r; } catch (e) {} }
+    const b = await run('boot', AUTH);
+    ME = b.me; REFS = b.refs; store('order_refs', JSON.stringify({ t: Date.now(), r: REFS }));
+    await load(true);
+  } catch (e) { msg('Gagal memuat: ' + errText(e), 'err'); authFailed(e); }
+  finally { busy(false); }
+  renderPush().then(pushSync);
+}
+
+$('refreshBtn').onclick = async () => {
+  if (!AUTH) return;
+  try { busy(true); const b = await run('boot', AUTH); REFS = b.refs; store('order_refs', JSON.stringify({ t: Date.now(), r: REFS })); await load(true); msg('Data terbaru dimuat.', 'ok'); }
+  catch (e) { msg(errText(e), 'err'); authFailed(e); } finally { busy(false); }
+};
+document.addEventListener('visibilitychange', () => { if (!document.hidden && AUTH && !F) load(false).catch(() => {}); });
+setInterval(() => { if (!document.hidden && AUTH && !F && $('sheet').classList.contains('hidden')) load(false).catch(() => {}); }, 60000);
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.openTab) { TAB = e.data.openTab; load(true).catch(() => {}); } });
+
+/* ---------- activation ---------- */
+function deviceId() {
+  try {
+    let d = localStorage.getItem('order_device');
+    if (!d) { d = (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2)); localStorage.setItem('order_device', d); }
+    return d;
+  } catch (e) { return ''; }
+}
+function showActivate(code, note) {
+  AUTH = null; $('main').classList.add('hidden'); $('actCard').classList.remove('hidden');
+  if (code) $('actCode').value = code;
+  const iosBrowser = IS_IOS && !navigator.standalone;
+  $('actText').innerHTML = (note ? '<b>' + note + '</b><br>' : '') + (iosBrowser
+    ? '<b>iPhone:</b> tambahkan dulu ke Layar Utama (tombol <b>Bagikan</b> → <b>Tambah ke Layar Utama</b>), buka dari ikon <b>PRO Order</b>, lalu tempel link dan tekan <b>Aktifkan</b> di sana.'
+    : 'Tekan <b>Aktifkan</b> untuk mendaftarkan HP ini. Setelah itu tidak perlu login lagi. Tips: pasang ke layar utama (menu ⋮ → <b>Tambahkan ke layar utama</b>).');
+}
+$('actBtn').onclick = async () => {
+  let code = $('actCode').value.trim();
+  const m = /[?&]a=([A-Za-z0-9]+)/.exec(code); if (m) code = m[1];
+  if (code.length < 20) return msg('Link aktivasi tidak lengkap. Salin seluruh link dari admin.', 'err');
+  try {
+    busy(true, 'Mendaftarkan HP…');
+    const device = deviceId();
+    if (!device) throw new Error('Browser ini tidak bisa menyimpan data. Matikan mode Private/Incognito.');
+    const r = await run('activate', code, device);
+    const a = { token: r.token, device: device };
+    store('order_auth', JSON.stringify(a));
+    msg('HP terdaftar untuk <b>' + esc(r.me.name) + '</b>.', 'ok');
+    enterApp(a);
+  } catch (e) { msg(errText(e), 'err'); }
+  finally { busy(false); }
+};
+
+/* ---------- push ---------- */
+const PUSH_OK = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+let swReg = null;
+function b64ToBytes(b64) { const s = atob(b64.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b64.length + 3) % 4)); return Uint8Array.from(s, c => c.charCodeAt(0)); }
+async function getSwReg() { if (!swReg) swReg = await navigator.serviceWorker.register('sw.js'); return swReg; }
+async function pushSub() { if (!PUSH_OK || Notification.permission !== 'granted') return null; try { return await (await getSwReg()).pushManager.getSubscription(); } catch (e) { return null; } }
+function deviceLabel() { const u = navigator.userAgent; return IS_IOS ? 'iPhone' : (/Android/.test(u) ? 'Android' : 'Lainnya'); }
+async function renderPush() {
+  const row = $('pushRow');
+  if (!PUSH_OK) {
+    if (IS_IOS && !navigator.standalone) { row.classList.remove('hidden'); row.innerHTML = '<span class="txt">🔔 Untuk notifikasi, buka aplikasi dari ikon <b>PRO Order</b> di Layar Utama.</span>'; }
+    else row.classList.add('hidden');
+    return;
+  }
+  if (Notification.permission === 'denied') {
+    row.classList.remove('hidden');
+    row.innerHTML = '<span class="txt">🔕 Notifikasi diblokir. ' + (IS_IOS ? 'Buka <b>Pengaturan → Notifikasi → PRO Order</b> → Izinkan.' : 'Ketuk ikon di kiri alamat situs → <b>Notifikasi: Izinkan</b>, lalu muat ulang.') + '</span>';
+    return;
+  }
+  const sub = await pushSub();
+  if (sub) { row.classList.add('hidden'); return; }
+  row.classList.remove('hidden');
+  row.innerHTML = '<span class="txt">🔔 Aktifkan notifikasi supaya tahu kalau ada order yang perlu ditindak.</span><button class="btn pri" id="pushOn">Aktifkan</button>';
+  $('pushOn').onclick = pushEnable;
+}
+async function pushEnable() {
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { renderPush(); return; }
+    busy(true, 'Mengaktifkan notifikasi…');
+    const reg = await getSwReg();
+    await navigator.serviceWorker.ready;
+    let key = store('order_vapid');
+    if (!key) key = store('order_vapid', await run('getPushKey'));
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+    await run('savePush', AUTH, sub.toJSON(), deviceLabel());
+    store('order_push_sync', new Date().toISOString().slice(0, 10));
+    msg('Notifikasi aktif.', 'ok');
+  } catch (e) { msg('Notifikasi gagal diaktifkan: ' + errText(e), 'err'); }
+  finally { busy(false); renderPush(); }
+}
+async function pushSync() {
+  const sub = await pushSub(); if (!sub) return;
+  const today = new Date().toISOString().slice(0, 10);
+  if (store('order_push_sync') === today) return;
+  try { await run('savePush', AUTH, sub.toJSON(), deviceLabel()); store('order_push_sync', today); } catch (e) {}
+}
+
+(function start() {
+  if (PUSH_OK) getSwReg().catch(() => {});
+  const code = new URLSearchParams(location.search).get('a');
+  let saved = null; try { saved = JSON.parse(store('order_auth') || 'null'); } catch (e) {}
+  if (saved && saved.token && (!code || code === saved.token)) enterApp(saved);
+  else showActivate(code || '');
+})();
+</script>
+</body>
+</html>

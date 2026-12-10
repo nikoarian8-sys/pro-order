@@ -1,0 +1,774 @@
+/**
+ * PRO ORDER — web app API (replaces the AppSheet app; same PRO Order Entry sheet).
+ * Front end: GitHub Pages (index.html + sw.js). This script: Deploy > Web app,
+ * Execute as: Me, Who has access: Anyone.
+ *
+ * One-time: run setup() (creates App_Access / App_Push tabs, hourly-ish reminder trigger),
+ * then issueLinks() to create each person's activation link (column Link in App_Access).
+ */
+
+const OE_ID = '1cpX9PMZ6-suv7wuuKDsB49zb0UDbbp8S7_dcWQAnY8c';     // PRO Order Entry
+const PAGES_URL = 'https://nikoarian8-sys.github.io/pro-order/';     // front end
+const OWNER_EMAIL = 'nikoarian8@gmail.com';
+const TZ = 'Asia/Jakarta';
+const PHOTO_FOLDER_NAME = 'PRO Order - New Customer Photos';
+
+/* ------------------------------------------------------------------ */
+/* Plumbing                                                            */
+/* ------------------------------------------------------------------ */
+
+function doPost(e) {
+  let res;
+  try {
+    const req = JSON.parse(e.postData.contents || '{}');
+    const fn = API[req.action];
+    if (!fn) throw new Error('Unknown action: ' + req.action);
+    res = { ok: true, data: fn.apply(null, req.args || []) };
+  } catch (err) {
+    res = { ok: false, error: String(err && err.message || err) };
+  }
+  return ContentService.createTextOutput(JSON.stringify(res)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet() {
+  return ContentService.createTextOutput('PRO Order API is running.');
+}
+
+function ss_() { return SpreadsheetApp.openById(OE_ID); }
+function sh_(name) { return ss_().getSheetByName(name); }
+function now_() { return new Date(); }
+function ymd_(d) { return Utilities.formatDate(d, TZ, 'yyyy-MM-dd'); }
+function hex_(n) { let s = ''; while (s.length < n) s += Utilities.getUuid().replace(/-/g, ''); return s.slice(0, n); }
+function num_(v) { if (v === '' || v === null || v === undefined) return null; const n = Number(v); return isNaN(n) ? null : n; }
+function str_(v) { return v === null || v === undefined ? '' : String(v).trim(); }
+function low_(v) { return str_(v).toLowerCase(); }
+
+/** Read a sheet as objects (header row 1). Skips fully blank rows; keeps _row (1-based sheet row). */
+function table_(name) {
+  const sh = sh_(name);
+  const v = sh.getDataRange().getValues();
+  const head = v[0].map(String);
+  const rows = [];
+  for (let i = 1; i < v.length; i++) {
+    if (v[i].every(c => c === '' || c === null)) continue;
+    const o = { _row: i + 1 };
+    head.forEach((h, j) => { if (h) o[h] = v[i][j]; });
+    rows.push(o);
+  }
+  return { sh: sh, head: head, rows: rows };
+}
+
+function appendObj_(t, obj) {
+  const row = t.head.map(h => (h in obj ? obj[h] : ''));
+  t.sh.appendRow(row);
+}
+
+function setCells_(t, rowNum, obj) {
+  Object.keys(obj).forEach(k => {
+    const c = t.head.indexOf(k);
+    if (c >= 0) t.sh.getRange(rowNum, c + 1).setValue(obj[k]);
+  });
+}
+
+function withLock_(fn) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
+/* ------------------------------------------------------------------ */
+/* Users, access, auth                                                 */
+/* ------------------------------------------------------------------ */
+
+function users_() {
+  const t = table_('Users');
+  const list = t.rows.filter(r => r.Email).map(r => ({
+    email: low_(r.Email), name: str_(r.Name), role: str_(r.Role),
+    warehouse: str_(r.Warehouse) || 'Nambo', active: low_(r.Active) !== 'no',
+  }));
+  if (!list.some(u => u.email === OWNER_EMAIL)) {
+    list.push({ email: OWNER_EMAIL, name: 'Niko', role: 'Owner', warehouse: 'Nambo', active: true });
+  }
+  return list;
+}
+
+const ACCESS_HEAD = ['Email', 'Name', 'Role', 'Token', 'Device', 'Activated At', 'Last Seen', 'Link'];
+const PUSH_HEAD = ['Email', 'Endpoint', 'Subscription', 'Device Label', 'Updated At'];
+
+function accessSheet_() {
+  const ss = ss_();
+  let sh = ss.getSheetByName('App_Access');
+  if (!sh) {
+    sh = ss.insertSheet('App_Access');
+    sh.getRange(1, 1, 1, ACCESS_HEAD.length).setValues([ACCESS_HEAD]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function pushSheet_() {
+  const ss = ss_();
+  let sh = ss.getSheetByName('App_Push');
+  if (!sh) {
+    sh = ss.insertSheet('App_Push');
+    sh.getRange(1, 1, 1, PUSH_HEAD.length).setValues([PUSH_HEAD]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+/** Create a link for every active user who doesn't have one yet (run from the editor). */
+function issueLinks() {
+  accessSheet_();
+  const t = table_('App_Access');
+  const have = {};
+  t.rows.forEach(r => { have[low_(r.Email)] = r; });
+  users_().filter(u => u.active).forEach(u => {
+    if (have[u.email]) {
+      setCells_(t, have[u.email]._row, { Name: u.name, Role: u.role });
+      return;
+    }
+    const tok = hex_(24);
+    appendObj_(t, { Email: u.email, Name: u.name, Role: u.role, Token: tok, Link: PAGES_URL + '?a=' + tok });
+  });
+}
+
+/** Clear a person's device so their link can be activated on a new phone. */
+function resetDevice(email) {
+  const t = table_('App_Access');
+  const r = t.rows.find(x => low_(x.Email) === low_(email));
+  if (r) setCells_(t, r._row, { Device: '', 'Activated At': '' });
+}
+
+function activate(token, device) {
+  return withLock_(() => {
+    const t = table_('App_Access');
+    const r = t.rows.find(x => str_(x.Token) === str_(token));
+    if (!r) throw new Error('Link aktivasi tidak dikenal. Minta link baru ke admin.');
+    if (str_(r.Device) && str_(r.Device) !== str_(device)) {
+      throw new Error('Link ini sudah dipakai di HP lain. Minta admin untuk reset.');
+    }
+    setCells_(t, r._row, { Device: device, 'Activated At': str_(r['Activated At']) ? r['Activated At'] : now_() });
+    const me = meFor_(low_(r.Email));
+    return { token: str_(r.Token), device: device, me: me };
+  });
+}
+
+function meFor_(email) {
+  const u = users_().find(x => x.email === email);
+  if (!u || !u.active) throw new Error('Akses Anda sudah tidak aktif.');
+  return u;
+}
+
+/** Every call passes auth = {token, device}. Returns the user. */
+function auth_(auth) {
+  if (!auth || !auth.token) throw new Error('Belum login.');
+  const cache = CacheService.getScriptCache();
+  const key = 'a:' + auth.token + ':' + auth.device;
+  const hit = cache.get(key);
+  if (hit) return meFor_(hit);
+  const t = table_('App_Access');
+  const r = t.rows.find(x => str_(x.Token) === str_(auth.token));
+  if (!r || str_(r.Device) !== str_(auth.device)) throw new Error('Sesi tidak valid. Buka lagi link aktivasi Anda.');
+  setCells_(t, r._row, { 'Last Seen': now_() });
+  cache.put(key, low_(r.Email), 600);
+  return meFor_(low_(r.Email));
+}
+
+function isAdmin_(u) { return u.role === 'Sales Admin' || u.role === 'Manager' || u.role === 'Owner'; }
+function isManager_(u) { return u.role === 'Manager' || u.role === 'Owner'; }
+function isWarehouse_(u) { return u.role === 'Warehouse' || isAdmin_(u); }
+
+/* ------------------------------------------------------------------ */
+/* Reference lists                                                     */
+/* ------------------------------------------------------------------ */
+
+function refs_() {
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get('refs');
+  if (hit) return JSON.parse(hit);
+  const cust = table_('Ref_Customers').rows.filter(r => r['Customer ID']).map(r => [
+    str_(r['Customer ID']), str_(r['Customer Name']), str_(r.Category), str_(r['Assigned Sales Rep']), num_(r['ToP Days'])]);
+  const outs = table_('Ref_Outlets').rows.filter(r => r['Outlet Key']).map(r => [
+    str_(r['Outlet Key']), str_(r['Customer ID']), str_(r['Outlet Name']), str_(r['Delivery Address']), str_(r.GMaps)]);
+  const prods = table_('Ref_Products').rows.filter(r => r.SKU && low_(r['Show In App']) === 'yes').map(r => [
+    str_(r.SKU), str_(r['Product Name']), str_(r.Category), num_(r['Pack Kg'])]);
+  const out = { customers: cust, outlets: outs, products: prods };
+  try { cache.put('refs', JSON.stringify(out), 900); } catch (e) {}
+  return out;
+}
+
+function allProducts_() {
+  const m = {};
+  table_('Ref_Products').rows.forEach(r => { if (r.SKU) m[str_(r.SKU)] = { name: str_(r['Product Name']), pack: num_(r['Pack Kg']) }; });
+  return m;
+}
+
+function lastPrices(auth, customerName) {
+  auth_(auth);
+  const key = low_(customerName);
+  const out = {};
+  table_('Ref_LastPrice').rows.forEach(r => {
+    if (low_(r['Customer Name']) === key && r.SKU) out[str_(r.SKU)] = num_(r['Last Price']);
+  });
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* Orders                                                              */
+/* ------------------------------------------------------------------ */
+
+function orderOut_(o, lines) {
+  const d = v => (v instanceof Date ? v.toISOString() : (v || ''));
+  return {
+    id: str_(o['Order ID']), date: d(o['Order Date']), repEmail: low_(o['Sales Rep Email']), rep: str_(o['Sales Rep']),
+    custType: str_(o['Customer Type']), custId: str_(o['Customer ID']), cust: str_(o['Customer Name']),
+    newReq: str_(o['New Customer Request ID']), outlet: str_(o['Outlet Key']), newOutlet: str_(o['New Outlet Name']),
+    address: str_(o['Delivery Address']), delivery: o['Delivery Date'] instanceof Date ? ymd_(o['Delivery Date']) : str_(o['Delivery Date']).slice(0, 10),
+    type: str_(o['Order Type']), pay: str_(o['Payment Method']), top: num_(o['ToP Days']), wh: str_(o.Warehouse),
+    notes: str_(o.Notes), status: str_(o.Status), total: num_(o['Total Value']) || 0, reason: str_(o['Status Reason']),
+    confirmedBy: low_(o['Confirmed By']), confirmedAt: d(o['Confirmed At']),
+    approvedBy: low_(o['Approved By']), approvedAt: d(o['Approved At']),
+    entered: str_(o['Exported To Input Sales']) === 'Yes',
+    lines: (lines || []).map(l => ({
+      id: str_(l['Line ID']), sku: str_(l.SKU), name: str_(l['Product Name']), unit: str_(l['Input Unit']),
+      qty: num_(l['Qty Input']), pack: num_(l['Pack Kg']), kgEst: num_(l['Qty Kg Est']), kgAct: num_(l['Qty Kg Actual']),
+      billUnit: str_(l['Billing Unit']), billQty: num_(l['Billing Qty']), price: num_(l.Price), last: num_(l['Last Price']),
+      note: str_(l['Price Note']), total: num_(l['Line Total']) || 0,
+    })),
+  };
+}
+
+function canSee_(u, o) {
+  if (isAdmin_(u)) {
+    if (u.role === 'Sales Admin' && u.warehouse === 'Bandung' && str_(o.Warehouse) !== 'Bandung') return false;
+    return true;
+  }
+  if (u.role === 'Warehouse') return ['Approved', 'Delivered'].indexOf(str_(o.Status)) >= 0;
+  return low_(o['Sales Rep Email']) === u.email;
+}
+
+/** Orders the user may see: all open ones + closed ones from the last `days` days. */
+function listOrders(auth, days) {
+  const u = auth_(auth);
+  const since = new Date(Date.now() - (days || 60) * 864e5);
+  const ot = table_('Orders'), lt = table_('Order_Lines');
+  const byOrder = {};
+  lt.rows.forEach(l => { const k = str_(l['Order ID']); (byOrder[k] = byOrder[k] || []).push(l); });
+  const open = ['Submitted', 'Confirmed', 'Approved'];
+  const out = ot.rows.filter(o => o['Order ID'] && o.Status && canSee_(u, o) &&
+      (open.indexOf(str_(o.Status)) >= 0 || !(o['Order Date'] instanceof Date) || o['Order Date'] >= since ||
+       (str_(o.Status) === 'Delivered' && str_(o['Exported To Input Sales']) !== 'Yes')))
+    .map(o => orderOut_(o, byOrder[str_(o['Order ID'])]));
+  return { me: u, orders: out, newCustomers: isAdmin_(u) ? newCustomersOut_() : [], users: users_().map(x => ({ email: x.email, name: x.name, role: x.role })), serverTime: now_().toISOString() };
+}
+
+function boot(auth) {
+  const u = auth_(auth);
+  return { me: u, refs: refs_() };
+}
+
+function lineCalc_(l, prod, orderType) {
+  const unit = l.unit === 'Pack' ? 'Pack' : 'Kg';
+  const qty = num_(l.qty) || 0;
+  const pack = prod ? prod.pack : null;
+  const kgAct = num_(l.kgAct);
+  const qtyPack = unit === 'Pack' ? qty : (pack > 0 ? qty / pack : '');
+  const kgEst = unit === 'Kg' ? qty : (pack > 0 ? qty * pack : '');
+  const billUnit = kgAct !== null ? 'Kg' : unit;
+  const billQty = kgAct !== null ? kgAct : qty;
+  const price = num_(l.price) || 0;
+  const total = orderType === 'Sample' ? 0 : Math.round(billQty * price * 100) / 100;
+  return {
+    'Input Unit': unit, 'Qty Input': qty, 'Pack Kg': pack === null ? '' : pack, 'Qty Pack': qtyPack, 'Qty Kg Est': kgEst,
+    'Qty Kg Actual': kgAct === null ? '' : kgAct, 'Billing Unit': billUnit, 'Billing Qty': billQty, Price: price, 'Line Total': total,
+  };
+}
+
+/**
+ * Create (no p.id) or edit (p.id) an order.
+ * p = {id?, custType:'Existing'|'New', custId, outlet, newOutlet, address, delivery:'yyyy-mm-dd', type, pay, top, wh, notes,
+ *      location, newCustomer:{business,pic,phone,category,outletName,address,mapPin,payment,npwp,nib,photo(dataUrl)},
+ *      lines:[{id?, sku, unit, qty, price, last, note}]}
+ */
+function saveOrder(auth, p) {
+  const u = auth_(auth);
+  return withLock_(() => {
+    const ot = table_('Orders'), lt = table_('Order_Lines');
+    const prods = allProducts_();
+    const refs = refs_();
+    let order = null;
+    if (p.id) {
+      order = ot.rows.find(o => str_(o['Order ID']) === p.id);
+      if (!order) throw new Error('Order tidak ditemukan.');
+      const st = str_(order.Status);
+      const own = low_(order['Sales Rep Email']) === u.email;
+      const ok = (st === 'Submitted' && (own || isAdmin_(u))) || (st === 'Confirmed' && isAdmin_(u)) || (st === 'Approved' && isManager_(u));
+      if (!ok) throw new Error('Order dengan status ' + st + ' tidak bisa diubah oleh Anda.');
+    }
+    if (!p.lines || !p.lines.length) throw new Error('Tambahkan minimal 1 produk.');
+    p.lines.forEach(l => {
+      if (!l.sku || !prods[l.sku]) throw new Error('Produk belum dipilih / SKU tidak dikenal.');
+      if (!(num_(l.qty) > 0)) throw new Error('Qty untuk ' + prods[l.sku].name + ' harus lebih dari 0.');
+      if (p.type !== 'Sample' && !(num_(l.price) > 0)) throw new Error('Harga untuk ' + prods[l.sku].name + ' belum diisi.');
+    });
+
+    let custName = '', custId = '', newReq = order ? str_(order['New Customer Request ID']) : '';
+    if (p.custType === 'New') {
+      const nc = p.newCustomer || {};
+      if (!str_(nc.business)) throw new Error('Nama usaha pelanggan baru wajib diisi.');
+      custName = str_(nc.business);
+      if (!newReq) newReq = createNewCustomer_(u, nc);
+    } else {
+      const c = refs.customers.find(x => x[0] === p.custId);
+      if (!c) throw new Error('Pilih pelanggan dari daftar.');
+      custId = c[0]; custName = c[1];
+    }
+
+    const id = order ? str_(order['Order ID']) : nextOrderId_(ot);
+    const delivery = p.delivery ? new Date(p.delivery + 'T00:00:00+07:00') : '';
+    let top = num_(p.top);
+    if (p.pay === 'Credit' && top === null && custId) {
+      const c = refs.customers.find(x => x[0] === custId); top = c ? c[4] : null;
+    }
+    if (p.pay !== 'Credit') top = '';
+
+    // lines: delete removed, update existing, add new
+    const existing = lt.rows.filter(l => str_(l['Order ID']) === id);
+    const keep = {};
+    let total = 0;
+    p.lines.forEach(l => {
+      const calc = lineCalc_(l, prods[l.sku], p.type);
+      // keep tally when editing an existing line
+      const old = l.id ? existing.find(x => str_(x['Line ID']) === l.id) : null;
+      if (old && num_(old['Qty Kg Actual']) !== null && l.kgAct === undefined) {
+        Object.assign(calc, lineCalc_(Object.assign({}, l, { kgAct: old['Qty Kg Actual'] }), prods[l.sku], p.type));
+      }
+      total += calc['Line Total'];
+      const vals = Object.assign({ SKU: l.sku, 'Product Name': prods[l.sku].name, 'Last Price': num_(l.last) === null ? '' : num_(l.last),
+        'Price Note': str_(l.note) }, calc);
+      if (old) { setCells_(lt, old._row, vals); keep[l.id] = true; }
+      else appendObj_(lt, Object.assign({ 'Line ID': hex_(8), 'Order ID': id }, vals));
+    });
+    existing.filter(l => !keep[str_(l['Line ID'])]).sort((a, b) => b._row - a._row).forEach(l => lt.sh.deleteRow(l._row));
+
+    const vals = {
+      'Customer Type': p.custType === 'New' ? 'New' : 'Existing', 'Customer ID': custId, 'Customer Name': custName,
+      'New Customer Request ID': newReq, 'Outlet Key': p.custType === 'New' ? '' : str_(p.outlet), 'New Outlet Name': str_(p.newOutlet),
+      'Delivery Address': str_(p.address), 'Delivery Date': delivery, 'Order Type': p.type || 'Regular',
+      'Payment Method': p.pay || '', 'ToP Days': top === null ? '' : top, Warehouse: p.wh || u.warehouse, Notes: str_(p.notes),
+      'Total Value': Math.round(total * 100) / 100, 'Last Edited At': now_(),
+    };
+    if (order) {
+      setCells_(ot, order._row, vals);
+    } else {
+      appendObj_(ot, Object.assign({
+        'Order ID': id, 'Order Date': now_(), 'Sales Rep Email': u.email, 'Sales Rep': u.name, Status: 'Submitted',
+        Location: str_(p.location), 'Exported To Input Sales': 'No',
+      }, vals));
+      notifyStatus_(id, 'Submitted', { Warehouse: vals.Warehouse, 'Customer Name': custName, 'Sales Rep': u.name, 'Total Value': vals['Total Value'] });
+    }
+    return { id: id };
+  });
+}
+
+function nextOrderId_(ot) {
+  const ids = {};
+  ot.rows.forEach(o => { ids[str_(o['Order ID'])] = 1; });
+  const base = 'SO-' + Utilities.formatDate(now_(), TZ, 'yyMMdd') + '-';
+  let id;
+  do { id = base + hex_(4).toUpperCase(); } while (ids[id]);
+  return id;
+}
+
+/** action: confirm | approve | cancel | deliver | entered | unenter | reopen */
+function setStatus(auth, id, action, reason) {
+  const u = auth_(auth);
+  return withLock_(() => {
+    const ot = table_('Orders');
+    const o = ot.rows.find(x => str_(x['Order ID']) === id);
+    if (!o) throw new Error('Order tidak ditemukan.');
+    const st = str_(o.Status);
+    const set = { 'Last Edited At': now_() };
+    let notify = null;
+    if (action === 'confirm') {
+      if (st !== 'Submitted' || !isAdmin_(u)) throw new Error('Tidak bisa konfirmasi order ini.');
+      Object.assign(set, { Status: 'Confirmed', 'Confirmed By': u.email, 'Confirmed At': now_() }); notify = 'Confirmed';
+    } else if (action === 'approve') {
+      if (st !== 'Confirmed' || !isManager_(u)) throw new Error('Tidak bisa approve order ini.');
+      Object.assign(set, { Status: 'Approved', 'Approved By': u.email, 'Approved At': now_() }); notify = 'Approved';
+    } else if (action === 'cancel') {
+      const own = low_(o['Sales Rep Email']) === u.email;
+      if (['Submitted', 'Confirmed', 'Approved'].indexOf(st) < 0) throw new Error('Order ini tidak bisa dibatalkan.');
+      if (!(isAdmin_(u) || (own && st === 'Submitted'))) throw new Error('Anda tidak bisa membatalkan order ini.');
+      if (!str_(reason)) throw new Error('Isi alasan pembatalan.');
+      Object.assign(set, { Status: 'Cancelled', 'Status Reason': str_(reason) }); notify = 'Cancelled';
+    } else if (action === 'deliver') {
+      if (st !== 'Approved' || !isWarehouse_(u)) throw new Error('Tidak bisa tandai terkirim.');
+      const missing = table_('Order_Lines').rows.filter(l => str_(l['Order ID']) === id && num_(l['Qty Kg Actual']) === null);
+      if (missing.length) throw new Error('Isi qty tally untuk semua produk dulu (' + missing.length + ' belum).');
+      Object.assign(set, { Status: 'Delivered' }); notify = 'Delivered';
+    } else if (action === 'entered') {
+      if (!isAdmin_(u) || ['Approved', 'Delivered'].indexOf(st) < 0) throw new Error('Tidak bisa ditandai sudah input.');
+      set['Exported To Input Sales'] = 'Yes';
+    } else if (action === 'unenter') {
+      if (!isAdmin_(u)) throw new Error('Tidak diizinkan.');
+      set['Exported To Input Sales'] = 'No';
+    } else if (action === 'reopen') {
+      if (!isManager_(u) || st !== 'Cancelled') throw new Error('Tidak diizinkan.');
+      Object.assign(set, { Status: 'Submitted', 'Status Reason': '' }); notify = 'Submitted';
+    } else throw new Error('Aksi tidak dikenal.');
+    setCells_(ot, o._row, set);
+    if (notify) notifyStatus_(id, notify, Object.assign({}, o, set));
+    return { id: id, status: set.Status || st };
+  });
+}
+
+/** Warehouse tally: kg actual for one line (blank clears). Recomputes the order total. */
+function saveTally(auth, lineId, kg) {
+  const u = auth_(auth);
+  if (!isWarehouse_(u)) throw new Error('Hanya gudang/admin yang bisa isi tally.');
+  return withLock_(() => {
+    const lt = table_('Order_Lines');
+    const l = lt.rows.find(x => str_(x['Line ID']) === lineId);
+    if (!l) throw new Error('Baris tidak ditemukan.');
+    const ot = table_('Orders');
+    const o = ot.rows.find(x => str_(x['Order ID']) === str_(l['Order ID']));
+    if (!o || ['Approved', 'Delivered'].indexOf(str_(o.Status)) < 0) throw new Error('Tally hanya untuk order yang sudah di-approve.');
+    const prods = allProducts_();
+    const kgv = num_(kg);
+    const calc = lineCalc_({ unit: str_(l['Input Unit']), qty: l['Qty Input'], price: l.Price, kgAct: kgv }, prods[str_(l.SKU)] || { pack: num_(l['Pack Kg']) }, str_(o['Order Type']));
+    setCells_(lt, l._row, { 'Qty Kg Actual': calc['Qty Kg Actual'], 'Billing Unit': calc['Billing Unit'], 'Billing Qty': calc['Billing Qty'], 'Line Total': calc['Line Total'] });
+    const lt2 = table_('Order_Lines');
+    const total = lt2.rows.filter(x => str_(x['Order ID']) === str_(o['Order ID'])).reduce((s, x) => s + (num_(x['Line Total']) || 0), 0);
+    setCells_(ot, o._row, { 'Total Value': Math.round(total * 100) / 100, 'Last Edited At': now_() });
+    return { total: total };
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* New customers                                                       */
+/* ------------------------------------------------------------------ */
+
+function newCustomersOut_() {
+  const d = v => (v instanceof Date ? v.toISOString() : (v || ''));
+  return table_('New_Customers').rows.filter(r => r['Request ID']).map(r => ({
+    id: str_(r['Request ID']), at: d(r['Requested At']), by: low_(r['Requested By']), business: str_(r['Business Name']),
+    pic: str_(r['PIC Name']), phone: str_(r['PIC Phone']), category: str_(r.Category), outletName: str_(r['Outlet Name']),
+    address: str_(r['Delivery Address']), mapPin: str_(r['Map Pin']), payment: str_(r['Requested Payment']),
+    npwp: str_(r.NPWP), nib: str_(r.NIB), photo: str_(r['Storefront Photo']), status: str_(r.Status) || 'Pending',
+    assigned: str_(r['Assigned Customer ID']), note: str_(r['Admin Note']), reviewedBy: low_(r['Reviewed By']),
+  }));
+}
+
+function createNewCustomer_(u, nc) {
+  const t = table_('New_Customers');
+  const id = 'NEW-' + hex_(6);
+  let photo = '';
+  if (nc.photo && /^data:image\//.test(nc.photo)) {
+    try {
+      const m = nc.photo.match(/^data:(image\/\w+);base64,(.*)$/);
+      const blob = Utilities.newBlob(Utilities.base64Decode(m[2]), m[1], id + '.jpg');
+      const f = photoFolder_().createFile(blob);
+      photo = f.getUrl();
+    } catch (e) { photo = ''; }
+  }
+  appendObj_(t, {
+    'Request ID': id, 'Requested At': now_(), 'Requested By': u.email, 'Business Name': str_(nc.business),
+    'PIC Name': str_(nc.pic), 'PIC Phone': str_(nc.phone), Category: str_(nc.category), 'Outlet Name': str_(nc.outletName) || str_(nc.business),
+    'Delivery Address': str_(nc.address), 'Map Pin': str_(nc.mapPin), 'Requested Payment': str_(nc.payment),
+    NPWP: str_(nc.npwp), NIB: str_(nc.nib), 'Storefront Photo': photo, Status: 'Pending',
+  });
+  notifyRoles_(['Sales Admin'], null, 'Pelanggan baru perlu dicek', str_(nc.business) + ' — dari ' + u.name, 'customers');
+  return id;
+}
+
+function photoFolder_() {
+  const it = DriveApp.getFoldersByName(PHOTO_FOLDER_NAME);
+  return it.hasNext() ? it.next() : DriveApp.createFolder(PHOTO_FOLDER_NAME);
+}
+
+/** action: confirm (admin) | approve (manager) | reject (admin/manager, needs note) */
+function decideCustomer(auth, id, action, note) {
+  const u = auth_(auth);
+  return withLock_(() => {
+    const t = table_('New_Customers');
+    const r = t.rows.find(x => str_(x['Request ID']) === id);
+    if (!r) throw new Error('Permintaan tidak ditemukan.');
+    const st = str_(r.Status) || 'Pending';
+    if (action === 'confirm') {
+      if (!isAdmin_(u) || st !== 'Pending') throw new Error('Tidak bisa konfirmasi.');
+      setCells_(t, r._row, { Status: 'Confirmed', 'Reviewed By': u.email, 'Reviewed At': now_() });
+      notifyRoles_(['Manager'], null, 'Pelanggan baru perlu approval', str_(r['Business Name']), 'customers');
+    } else if (action === 'approve') {
+      if (!isManager_(u) || st !== 'Confirmed') throw new Error('Tidak bisa approve.');
+      const old = str_(r['Admin Note']);
+      setCells_(t, r._row, { Status: 'Approved', 'Admin Note': (old ? old + ' | ' : '') + 'Approved by ' + u.email + ' ' +
+        Utilities.formatDate(now_(), TZ, 'dd MMM yyyy HH:mm') });
+    } else if (action === 'reject') {
+      if (!isAdmin_(u) || ['Pending', 'Confirmed'].indexOf(st) < 0) throw new Error('Tidak bisa tolak.');
+      if (!str_(note)) throw new Error('Isi alasan penolakan.');
+      setCells_(t, r._row, { Status: 'Rejected', 'Admin Note': str_(note), 'Reviewed By': u.email, 'Reviewed At': now_() });
+    } else throw new Error('Aksi tidak dikenal.');
+    return { id: id };
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Notifications (Web Push, VAPID, no payload: the SW asks getPushMsg) */
+/* ------------------------------------------------------------------ */
+
+function notifyStatus_(id, status, o) {
+  const cust = str_(o['Customer Name']);
+  const val = 'Rp ' + Math.round(num_(o['Total Value']) || 0).toLocaleString('id-ID');
+  const wh = str_(o.Warehouse);
+  const rep = low_(o['Sales Rep Email']);
+  if (status === 'Submitted') {
+    notifyRoles_(['Sales Admin'], wh, 'Order baru perlu konfirmasi', cust + ' · ' + val + ' · ' + str_(o['Sales Rep']), 'confirm');
+  } else if (status === 'Confirmed') {
+    notifyRoles_(['Manager'], null, 'Order perlu approval', cust + ' · ' + val, 'approve');
+  } else if (status === 'Approved') {
+    notifyRoles_(['Warehouse'], null, 'Order siap disiapkan', cust + ' · kirim ' + fmtDate_(o['Delivery Date']) + ' · ' + wh, 'prepare');
+    notifyEmails_([rep], 'Order di-approve', cust + ' · ' + id, 'mine');
+  } else if (status === 'Delivered') {
+    notifyEmails_([rep], 'Order terkirim', cust + ' · ' + id, 'mine');
+    notifyRoles_(['Sales Admin'], wh, 'Order terkirim — siap diinput', cust + ' · ' + val, 'enter');
+  } else if (status === 'Cancelled') {
+    notifyEmails_([rep], 'Order dibatalkan', cust + ' · ' + str_(o['Status Reason']), 'mine');
+  }
+}
+
+function fmtDate_(v) { return v instanceof Date ? Utilities.formatDate(v, TZ, 'dd MMM') : str_(v); }
+
+/** Sales Admin routing: Bandung admin only gets Bandung orders; others get everything. */
+function roleEmails_(roles, wh) {
+  return users_().filter(u => u.active && roles.indexOf(u.role) >= 0 &&
+    !(u.role === 'Sales Admin' && wh && u.warehouse === 'Bandung' && wh !== 'Bandung')).map(u => u.email);
+}
+
+function notifyRoles_(roles, wh, title, body, tab) { notifyEmails_(roleEmails_(roles, wh), title, body, tab); }
+
+function notifyEmails_(emails, title, body, tab) {
+  emails = emails.filter(Boolean);
+  if (!emails.length) return;
+  const subs = readPush_().filter(s => emails.indexOf(s.email) >= 0);
+  const cache = CacheService.getScriptCache();
+  subs.forEach(s => {
+    cache.put('pm:' + pushKey_(s.endpoint), JSON.stringify({ title: title, body: body, tab: tab }), 21600);
+    sendPush_(s);
+  });
+}
+
+function readPush_() {
+  const sh = pushSheet_();
+  const v = sh.getDataRange().getValues();
+  const out = [];
+  for (let i = 1; i < v.length; i++) {
+    if (!v[i][1]) continue;
+    out.push({ row: i + 1, email: low_(v[i][0]), endpoint: str_(v[i][1]) });
+  }
+  return out;
+}
+
+function pushKey_(endpoint) {
+  return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, endpoint)).slice(0, 40);
+}
+
+function getPushKey() { return vapidKeys_().pub; }
+
+function savePush(auth, sub, label) {
+  const u = auth_(auth);
+  if (!sub || !sub.endpoint) throw new Error('Langganan notifikasi tidak valid.');
+  return withLock_(() => {
+    const sh = pushSheet_();
+    const rows = readPush_();
+    const hit = rows.find(r => r.endpoint === sub.endpoint);
+    const vals = [u.email, sub.endpoint, JSON.stringify(sub), str_(label), now_()];
+    if (hit) sh.getRange(hit.row, 1, 1, vals.length).setValues([vals]);
+    else sh.appendRow(vals);
+    return true;
+  });
+}
+
+function removePush(auth, endpoint) {
+  const u = auth_(auth);
+  return withLock_(() => {
+    const sh = pushSheet_();
+    readPush_().filter(r => r.email === u.email && (!endpoint || r.endpoint === endpoint))
+      .sort((a, b) => b.row - a.row).forEach(r => sh.deleteRow(r.row));
+    return true;
+  });
+}
+
+/** Called by the service worker when a push arrives. */
+function getPushMsg(endpoint) {
+  const hit = CacheService.getScriptCache().get('pm:' + pushKey_(endpoint));
+  if (hit) return JSON.parse(hit);
+  return { title: 'PRO Order', body: 'Ada order yang menunggu tindakan Anda.', tab: '' };
+}
+
+function sendPush_(s) {
+  try {
+    const aud = s.endpoint.match(/^https:\/\/[^/]+/)[0];
+    const k = vapidKeys_();
+    const res = UrlFetchApp.fetch(s.endpoint, {
+      method: 'post', payload: '', muteHttpExceptions: true,
+      headers: { TTL: '43200', Urgency: 'high', Authorization: 'vapid t=' + vapidJwt_(aud) + ', k=' + k.pub },
+    });
+    const code = res.getResponseCode();
+    if (code === 404 || code === 410) pushSheet_().deleteRow(s.row);
+    return code;
+  } catch (e) { return -1; }
+}
+
+/** Reminder sweep (time trigger every 30 min). One push per person if something waits >= 45 min. */
+function reminderTick() {
+  const h = Number(Utilities.formatDate(now_(), TZ, 'H'));
+  if (h < 7 || h >= 21) return;
+  const orders = table_('Orders').rows.filter(o => o['Order ID']);
+  const ncs = table_('New_Customers').rows.filter(r => r['Request ID']);
+  const old = d => d instanceof Date && (Date.now() - d.getTime()) > 45 * 60000;
+  const props = PropertiesService.getScriptProperties();
+  const subs = readPush_();
+  const cache = CacheService.getScriptCache();
+  users_().filter(u => u.active).forEach(u => {
+    const parts = []; let tab = '';
+    if (u.role === 'Sales Admin') {
+      const n = orders.filter(o => str_(o.Status) === 'Submitted' && old(o['Order Date']) &&
+        !(u.warehouse === 'Bandung' && str_(o.Warehouse) !== 'Bandung')).length;
+      const c = ncs.filter(r => (str_(r.Status) || 'Pending') === 'Pending').length;
+      if (n) { parts.push(n + ' order perlu konfirmasi'); tab = 'confirm'; }
+      if (c) { parts.push(c + ' pelanggan baru perlu dicek'); tab = tab || 'customers'; }
+    }
+    if (u.role === 'Manager') {
+      const n = orders.filter(o => str_(o.Status) === 'Confirmed' && old(o['Confirmed At'])).length;
+      const c = ncs.filter(r => str_(r.Status) === 'Confirmed').length;
+      if (n) { parts.push(n + ' order perlu approval'); tab = tab || 'approve'; }
+      if (c) { parts.push(c + ' pelanggan baru perlu approval'); tab = tab || 'customers'; }
+    }
+    if (u.role === 'Warehouse') {
+      const today = ymd_(now_());
+      const n = orders.filter(o => str_(o.Status) === 'Approved' && o['Delivery Date'] instanceof Date && ymd_(o['Delivery Date']) <= today).length;
+      if (n) { parts.push(n + ' order kirim hari ini belum ditandai terkirim'); tab = 'prepare'; }
+    }
+    if (!parts.length) return;
+    // at most one reminder per person every 2 hours, unless the count went up
+    const key = 'rem:' + u.email, sig = parts.join('|');
+    const last = JSON.parse(props.getProperty(key) || '{}');
+    if (last.sig === sig && Date.now() - (last.at || 0) < 2 * 3600e3) return;
+    props.setProperty(key, JSON.stringify({ sig: sig, at: Date.now() }));
+    subs.filter(s => s.email === u.email).forEach(s => {
+      cache.put('pm:' + pushKey_(s.endpoint), JSON.stringify({ title: 'Pengingat PRO Order', body: parts.join(' · '), tab: tab }), 21600);
+      sendPush_(s);
+    });
+  });
+}
+
+/* ---- P-256 / ES256 for VAPID (BigInt) ---- */
+const P_ = BigInt('0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff');
+const N_ = BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
+const A_ = P_ - 3n;
+const G_ = [BigInt('0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'),
+            BigInt('0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5')];
+
+function md_(a, m) { const r = a % m; return r < 0n ? r + m : r; }
+function inv_(a, m) {
+  let [o, r] = [md_(a, m), m], [x0, x1] = [1n, 0n];
+  while (r) { const q = o / r; [o, r] = [r, o - q * r]; [x0, x1] = [x1, x0 - q * x1]; }
+  return md_(x0, m);
+}
+function ptAdd_(P, Q) {
+  if (!P) return Q; if (!Q) return P;
+  if (P[0] === Q[0]) {
+    if (md_(P[1] + Q[1], P_) === 0n) return null;
+    const l = md_((3n * P[0] * P[0] + A_) * inv_(2n * P[1], P_), P_);
+    const x = md_(l * l - 2n * P[0], P_);
+    return [x, md_(l * (P[0] - x) - P[1], P_)];
+  }
+  const l = md_((Q[1] - P[1]) * inv_(Q[0] - P[0], P_), P_);
+  const x = md_(l * l - P[0] - Q[0], P_);
+  return [x, md_(l * (P[0] - x) - P[1], P_)];
+}
+function ptMul_(k, P) {
+  let R = null, Q = P;
+  while (k > 0n) { if (k & 1n) R = ptAdd_(R, Q); Q = ptAdd_(Q, Q); k >>= 1n; }
+  return R;
+}
+function u8_(b) { return b.map(x => (x + 256) % 256); }
+function toBig_(b) { return BigInt('0x' + (u8_(b).map(x => ('0' + x.toString(16)).slice(-2)).join('') || '0')); }
+function toBytes_(n, len) {
+  let h = n.toString(16); while (h.length < len * 2) h = '0' + h;
+  const out = []; for (let i = 0; i < len * 2; i += 2) out.push(parseInt(h.substr(i, 2), 16));
+  return out;
+}
+function signed_(b) { return b.map(x => (x > 127 ? x - 256 : x)); }
+function b64url_(bytes) { return Utilities.base64EncodeWebSafe(signed_(bytes)).replace(/=+$/, ''); }
+function sha256_(bytes) { return u8_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, signed_(bytes))); }
+
+function vapidKeys_() {
+  const props = PropertiesService.getScriptProperties();
+  const hit = props.getProperty('vapid');
+  if (hit) return JSON.parse(hit);
+  let d = 0n;
+  while (d === 0n || d >= N_) {
+    d = toBig_(sha256_(Utilities.newBlob(Utilities.getUuid() + Utilities.getUuid() + Date.now() + Math.random()).getBytes().map(x => (x + 256) % 256)));
+  }
+  const Q = ptMul_(d, G_);
+  const pub = b64url_([4].concat(toBytes_(Q[0], 32), toBytes_(Q[1], 32)));
+  const k = { d: d.toString(16), pub: pub };
+  props.setProperty('vapid', JSON.stringify(k));
+  return k;
+}
+
+function vapidJwt_(aud) {
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get('jwt:' + aud);
+  if (hit) return hit;
+  const enc = o => b64url_(u8_(Utilities.newBlob(JSON.stringify(o)).getBytes()));
+  const input = enc({ typ: 'JWT', alg: 'ES256' }) + '.' +
+    enc({ aud: aud, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: 'mailto:' + OWNER_EMAIL });
+  const d = BigInt('0x' + vapidKeys_().d);
+  const z = toBig_(sha256_(u8_(Utilities.newBlob(input).getBytes())));
+  let r = 0n, s = 0n;
+  while (r === 0n || s === 0n) {
+    const kb = u8_(Utilities.computeHmacSha256Signature(input + Utilities.getUuid(), d.toString(16)));
+    const k = md_(toBig_(kb), N_ - 1n) + 1n;
+    r = md_(ptMul_(k, G_)[0], N_);
+    s = md_(inv_(k, N_) * (z + r * d), N_);
+  }
+  const jwt = input + '.' + b64url_(toBytes_(r, 32).concat(toBytes_(s, 32)));
+  cache.put('jwt:' + aud, jwt, 6 * 3600);
+  return jwt;
+}
+
+/** Self-check of the signature math (run from the editor; should log true). */
+function testVapid() {
+  const k = vapidKeys_();
+  const d = BigInt('0x' + k.d);
+  const z = 12345678901234567890n, kk = 987654321987654321n;
+  const r = md_(ptMul_(kk, G_)[0], N_), s = md_(inv_(kk, N_) * (z + r * d), N_);
+  const w = inv_(s, N_), Q = ptMul_(d, G_);
+  const X = ptAdd_(ptMul_(md_(z * w, N_), G_), ptMul_(md_(r * w, N_), Q));
+  Logger.log(md_(X[0], N_) === r);
+}
+
+/** Send yourself a test notification (run from the editor after enabling notifications in the app). */
+function testPush() {
+  notifyEmails_([OWNER_EMAIL], 'Tes notifikasi PRO Order', 'Kalau ini muncul, notifikasi sudah jalan.', '');
+}
+
+/* ------------------------------------------------------------------ */
+/* Setup                                                               */
+/* ------------------------------------------------------------------ */
+
+function setup() {
+  accessSheet_(); pushSheet_(); vapidKeys_();
+  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'reminderTick') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('reminderTick').timeBased().everyMinutes(30).create();
+}
+
+const API = {
+  activate: activate, boot: boot, listOrders: listOrders, lastPrices: lastPrices, saveOrder: saveOrder,
+  setStatus: setStatus, saveTally: saveTally, decideCustomer: decideCustomer,
+  getPushKey: getPushKey, savePush: savePush, removePush: removePush, getPushMsg: getPushMsg,
+};
