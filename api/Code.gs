@@ -521,7 +521,8 @@ function cleanPin_(v) {
       const m = String(t || '').match(re);
       if (!m) continue;
       const a = Number(m[1]), b = Number(m[2]);
-      if (!isFinite(a) || !isFinite(b) || Math.abs(a) > 90 || Math.abs(b) > 180 || (Math.abs(a) < 0.01 && Math.abs(b) < 0.01)) continue;
+      // only accept points inside Indonesia (Google pages carry default map centres elsewhere)
+      if (!isFinite(a) || !isFinite(b) || a < -11.5 || a > 6.5 || b < 94 || b > 141.5) continue;
       return a.toFixed(6) + ', ' + b.toFixed(6);
     }
     return '';
@@ -549,7 +550,7 @@ function cleanPin_(v) {
     try {
       const res = Maps.newGeocoder().setRegion('id').setLanguage('id').geocode(lastQ);
       const g = res.results && res.results[0];
-      if (g) return g.geometry.location.lat.toFixed(6) + ', ' + g.geometry.location.lng.toFixed(6);
+      if (g) { const got2 = pick(g.geometry.location.lat + ', ' + g.geometry.location.lng); if (got2) return got2; }
     } catch (e) {}
   }
   logPin_(v);
@@ -990,4 +991,10 @@ function fixApiDates() {
 function testGeo() {
   const r = Maps.newGeocoder().setRegion('id').setLanguage('id').geocode("McDonald's Kemang Raya");
   Logger.log(JSON.stringify((r.results || []).slice(0, 3).map(x => [x.formatted_address, x.geometry.location, x.types])));
+}
+
+/** Editor check for map links. */
+function testPin() {
+  ['https://maps.google.com/?q=Mie+Gacoan+Kemang,+Jl.+Kemang+Raya&ftid=0x2e69f1b2c0000001:0x1',
+   'https://www.google.com/maps/place/Monas/@-6.1753924,106.8245779,17z'].forEach(u => Logger.log(u.slice(0, 40) + ' -> ' + cleanPin_(u)));
 }
