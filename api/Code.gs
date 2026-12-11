@@ -504,34 +504,64 @@ function createNewCustomer_(u, nc) {
   return id;
 }
 
-/** "lat, lng" from coordinates or a Google Maps link (short maps.app.goo.gl links are followed); '' for 0,0 / junk. */
+/** "lat, lng" from coordinates or a Google / Apple Maps link (short links are followed); '' for 0,0 / junk. */
 function cleanPin_(v) {
   v = str_(v);
+  const num = '(-?\\d{1,3}\\.\\d+)';
+  const pats = [
+    new RegExp('!3d' + num + '!4d' + num),
+    new RegExp('@' + num + ',' + num),
+    new RegExp('[?&](?:q|query|ll|sll|daddr|destination|coordinate|center)=' + num + '(?:,|%2C)\\s*' + num),
+    new RegExp('center=' + num + '(?:%2C|,)' + num),
+    new RegExp('\\[null,null,' + num + ',' + num + '\\]'),
+    new RegExp('^\\s*' + num + '\\s*,\\s*' + num + '\\s*$'),
+  ];
   const pick = t => {
-    const m = t.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) || t.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) ||
-      t.match(/[?&](?:q|query|ll|destination)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/) || t.match(/^\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$/);
-    if (!m) return '';
-    const a = Number(m[1]), b = Number(m[2]);
-    if (!isFinite(a) || !isFinite(b) || (Math.abs(a) < 0.01 && Math.abs(b) < 0.01)) return '';
-    return a.toFixed(6) + ', ' + b.toFixed(6);
+    for (const re of pats) {
+      const m = String(t || '').match(re);
+      if (!m) continue;
+      const a = Number(m[1]), b = Number(m[2]);
+      if (!isFinite(a) || !isFinite(b) || Math.abs(a) > 90 || Math.abs(b) > 180 || (Math.abs(a) < 0.01 && Math.abs(b) < 0.01)) continue;
+      return a.toFixed(6) + ', ' + b.toFixed(6);
+    }
+    return '';
   };
   let got = pick(v);
   if (got) return got;
   const url = (v.match(/https?:\/\/\S+/) || [])[0];
   if (!url) return '';
-  // follow redirects (maps.app.goo.gl → google.com/maps/place/...@lat,lng...)
-  let u = url;
-  for (let i = 0; i < 6; i++) {
+  let u = url, lastQ = '';
+  for (let i = 0; i < 8; i++) {
     try {
-      const r = UrlFetchApp.fetch(u, { followRedirects: false, muteHttpExceptions: true, headers: { 'User-Agent': 'Mozilla/5.0' } });
-      const loc = r.getHeaders().Location || r.getHeaders().location;
-      got = pick(decodeURIComponent(loc || '')) || (loc ? '' : pick(r.getContentText().slice(0, 200000)));
+      const r = UrlFetchApp.fetch(u, { followRedirects: false, muteHttpExceptions: true,
+        headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36', 'Accept-Language': 'id,en' } });
+      const h = r.getHeaders(); const loc = h.Location || h.location || '';
+      const dec = decodeURIComponent(loc);
+      const qm = (dec || decodeURIComponent(u)).match(/[?&]q=([^&]+)/); if (qm) lastQ = qm[1].replace(/\+/g, ' ');
+      got = pick(dec);
       if (got) return got;
-      if (!loc) break;
-      u = loc;
+      if (!loc) { got = pick(r.getContentText().slice(0, 400000)); if (got) return got; break; }
+      u = /^https?:/.test(loc) ? loc : u.match(/^https?:\/\/[^/]+/)[0] + loc;
     } catch (e) { break; }
   }
+  // Google share links often carry only the place name/address (?q=...&ftid=...): look that up
+  if (lastQ && !/^-?\d/.test(lastQ)) {
+    try {
+      const res = Maps.newGeocoder().setRegion('id').setLanguage('id').geocode(lastQ);
+      const g = res.results && res.results[0];
+      if (g) return g.geometry.location.lat.toFixed(6) + ', ' + g.geometry.location.lng.toFixed(6);
+    } catch (e) {}
+  }
+  logPin_(v);
   return url;   // keep the link even if we could not read coordinates from it
+}
+
+function logPin_(v) {
+  try {
+    const ss = ss_(); let sh = ss.getSheetByName('App_Log');
+    if (!sh) { sh = ss.insertSheet('App_Log'); sh.appendRow(['At', 'What', 'Detail']); }
+    sh.appendRow([toSheet_(now_()), 'map link not read', String(v).slice(0, 500)]);
+  } catch (e) {}
 }
 
 /** Front end: turn a pasted Google Maps link into coordinates (to show the user before saving). */

@@ -358,11 +358,15 @@ function renderForm(edit) {
     lines: edit.lines.map(l => ({ id: l.id, sku: l.sku, name: l.name, unit: l.unit, qty: l.qty, price: l.price, last: l.last, note: l.note, pack: l.pack })),
   } : { custType: 'Existing', custId: '', custName: '', outlet: '', newOutlet: '', address: '', delivery: todayYmd(1), type: 'Regular', pay: 'COD', top: null,
         wh: lastWh, notes: '', newCustomer: {}, lines: [] };
+  if (!edit) { try { const d = JSON.parse(store('order_draft') || 'null'); if (d && Date.now() - d.t < 24 * 3600e3) { F = d.f; msg('Draft order sebelumnya dibuka lagi.', 'ok'); } } catch (e) {} }
   F.prices = {};
+  const pend = takeSharedPin('form'); if (pend) { F.newCustomer = F.newCustomer || {}; F.newCustomer.mapPin = pend; }
   if (F.custName && F.custType === 'Existing') loadPrices();
   drawForm();
   if (!edit) getLocation();
 }
+function saveDraft() { if (F && !F.id) { try { const f = Object.assign({}, F, { prices: {}, photoData: '' }); store('order_draft', JSON.stringify({ t: Date.now(), f: f })); } catch (e) {} } }
+function clearDraft() { try { localStorage.removeItem('order_draft'); } catch (e) {} }
 
 function drawForm() {
   const v = $('view');
@@ -470,7 +474,7 @@ function drawForm() {
     $('prodQ').value = ''; drawLines();
     const qs = $('lines').querySelectorAll('.lq'); if (qs.length) qs[qs.length - 1].focus();
   });
-  $('fCancel').onclick = () => { F = null; TAB = tabsFor().find(t => t.id !== 'new').id; render(); };
+  $('fCancel').onclick = () => { clearDraft(); F = null; TAB = tabsFor().find(t => t.id !== 'new').id; render(); };
   $('fSave').onclick = saveForm;
   drawLines();
 }
@@ -518,6 +522,7 @@ function readForm() {
   if (g('newOutlet') !== undefined) F.newOutlet = g('newOutlet');
   ['business', 'pic', 'phone', 'category', 'outletName', 'npwp', 'nib', 'mapPin'].forEach(k => { const v = g('nc_' + k); if (v !== undefined) F.newCustomer[k] = v; });
   if ($('lines')) readLines();
+  saveDraft();
 }
 async function loadPrices() {
   try { F.prices = await run('lastPrices', AUTH, F.custName) || {}; F.lines.forEach(l => { if (F.prices[l.sku]) { l.last = F.prices[l.sku]; if (!l.price) l.price = l.last; } }); if ($('lines')) drawLines(); }
@@ -545,26 +550,60 @@ function picker(inp, box, search, choose) {
   inp.onblur = () => setTimeout(() => { if (!box.matches(':hover') && document.activeElement !== inp) box.classList.add('hidden'); }, 300);
 }
 document.addEventListener('click', e => { if (!e.target.closest('.pick')) document.querySelectorAll('.pick .list').forEach(b => b.classList.add('hidden')); });
+const IS_ANDROID = /Android/i.test(navigator.userAgent);
 function mapsHelp(id, q) {
+  const steps = IS_ANDROID
+    ? '<li>Di Google Maps, buka tempat yang benar</li><li>Tekan <b>Bagikan</b> → pilih <b>PRO Order</b> (lokasi langsung masuk)</li><li>Kalau PRO Order tidak ada di daftar: pilih <b>Salin</b> / <b>Copy to clipboard</b>, kembali ke sini, tekan <b>Tempel link</b></li>'
+    : '<li>Di Google Maps, buka tempat yang benar</li><li>Tekan <b>Bagikan</b> → <b>Salin</b> (Copy)</li><li>Kembali ke aplikasi ini, tekan <b>Tempel link</b></li>';
   return '<div class="card" style="background:#f9fafb;margin:8px 0 0;padding:10px">' +
     '<div class="hint" style="font-size:13px"><b>Tidak di lokasi?</b> Cari tempatnya di Google Maps:</div>' +
     '<div class="row" style="margin-top:6px"><input id="' + id + '_q" placeholder="nama toko / alamat" value="' + esc(q.trim()) + '">' +
     '<button type="button" class="btn sec" id="' + id + '_go" style="flex:none">Buka Maps</button></div>' +
-    '<ol class="hint" style="font-size:13px;margin:8px 0 6px;padding-left:18px"><li>Di Google Maps, pilih tempat yang benar</li><li>Tekan <b>Bagikan</b> → <b>Salin link</b></li><li>Kembali ke aplikasi ini, tekan <b>Tempel link</b></li></ol>' +
+    '<ol class="hint" style="font-size:13px;margin:8px 0 6px;padding-left:18px">' + steps + '</ol>' +
     '<button type="button" class="btn pri block" id="' + id + '_paste">📋 Tempel link</button></div>';
 }
-function wireMapsHelp(id, onPin) {
-  $(id + '_go').onclick = () => { const q = $(id + '_q').value.trim(); window.open('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q || 'restoran'), '_blank'); };
+function wireMapsHelp(id, onPin, target) {
+  $(id + '_go').onclick = () => {
+    saveDraft(); store('order_pin_target', JSON.stringify(target || { type: 'form' }));
+    const q = $(id + '_q').value.trim(); window.open('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q || 'restoran'), '_blank');
+  };
   $(id + '_paste').onclick = async () => {
     let t = '';
     try { t = await navigator.clipboard.readText(); } catch (e) {}
     if (!t) t = prompt('Tempel link Google Maps di sini:') || '';
     t = t.trim(); if (!t) return;
     try { busy(true, 'Membaca lokasi…'); const v = await run('resolvePin', AUTH, t);
-      if (!validPin(v)) { msg('Link tidak berisi titik lokasi. Di Google Maps pilih tempatnya dulu, lalu Bagikan → Salin link.', 'err'); return; }
+      if (!validPin(v)) { msg('Lokasi tidak terbaca dari yang ditempel:<br><i>' + esc(t.slice(0, 120)) + '</i><br>Pastikan menyalin dari tombol <b>Bagikan</b> di Google Maps, atau tekan <b>📍 Ambil</b> saat di lokasi.', 'err'); return; }
       onPin(v); msg('Lokasi didapat: ' + esc(v), 'ok'); }
     catch (e) { msg(errText(e), 'err'); } finally { busy(false); }
   };
+}
+// Android: Google Maps → Bagikan → PRO Order (manifest share_target) opens the app with the link
+function takeSharedPin(type) {
+  try {
+    const p = JSON.parse(store('order_shared_pin') || 'null');
+    const t = JSON.parse(store('order_pin_target') || '{"type":"form"}');
+    if (!p || Date.now() - p.t > 3600e3 || t.type !== type) return '';
+    localStorage.removeItem('order_shared_pin');
+    return p.pin;
+  } catch (e) { return ''; }
+}
+async function handleShared() {
+  const q = new URLSearchParams(location.search);
+  const raw = [q.get('url'), q.get('text'), q.get('title')].filter(Boolean).join(' ');
+  if (!raw) return;
+  history.replaceState(null, '', location.pathname);
+  try {
+    busy(true, 'Membaca lokasi dari Google Maps…');
+    const v = await run('resolvePin', AUTH, raw);
+    if (!validPin(v)) { msg('Lokasi tidak terbaca dari link yang dibagikan. Coba lagi atau tekan 📍 Ambil saat di lokasi.', 'err'); return; }
+    store('order_shared_pin', JSON.stringify({ t: Date.now(), pin: v }));
+    const t = JSON.parse(store('order_pin_target') || '{"type":"form"}');
+    if (t.type === 'customer') {
+      await run('setCustomerPin', AUTH, t.id, v); localStorage.removeItem('order_shared_pin');
+      msg('Lokasi tersimpan: ' + esc(v), 'ok'); TAB = 'customers'; await load(true);
+    } else { msg('Lokasi diterima: ' + esc(v), 'ok'); TAB = 'new'; render(); }
+  } catch (e) { msg(errText(e), 'err'); } finally { busy(false); }
 }
 function photoData(file) {
   return new Promise(res => {
@@ -598,7 +637,7 @@ async function saveForm() {
     const r = await run('saveOrder', AUTH, p);
     store('order_wh', F.wh);
     msg((F.id ? 'Perubahan tersimpan: ' : 'Order terkirim: ') + esc(r.id), 'ok');
-    F = null; TAB = ME.role === 'Sales' ? 'mine' : 'all';
+    clearDraft(); F = null; TAB = ME.role === 'Sales' ? 'mine' : 'all';
     await load(true);
   } catch (e) { msg(errText(e), 'err'); authFailed(e); }
   finally { busy(false); }
@@ -661,7 +700,7 @@ function pinSheet(c) {
   wireMapsHelp('ph', async v => {
     try { busy(true, 'Menyimpan lokasi…'); await run('setCustomerPin', AUTH, c.id, v); closeSheet(); msg('Lokasi tersimpan untuk ' + esc(c.business), 'ok'); await load(true); }
     catch (e) { msg(errText(e), 'err'); } finally { busy(false); }
-  });
+  }, { type: 'customer', id: c.id });
 }
 
 /* ---------- production plan ---------- */
@@ -713,6 +752,7 @@ async function enterApp(a) {
     if (!F) render();
   } catch (e) { msg('Gagal memuat: ' + errText(e), 'err'); authFailed(e); }
   finally { busy(false); }
+  handleShared();
   renderPush().then(pushSync);
 }
 
