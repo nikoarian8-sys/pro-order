@@ -44,7 +44,7 @@ function ymd_(d) { return Utilities.formatDate(d, TZ, 'yyyy-MM-dd'); }
 const WALL_ = "yyyy-MM-dd'T'HH:mm:ss";
 function sheetTz_() {
   const c = CacheService.getScriptCache(); let z = c.get('stz');
-  if (!z) { z = ss_().getSpreadsheetTimeZone(); c.put('stz', z, 21600); }
+  if (!z) { z = ss_().getSpreadsheetTimeZone() || 'GMT'; c.put('stz', z, 21600); }   // this sheet has no zone set → behaves as GMT
   return z;
 }
 function toSheet_(d) { const z = sheetTz_(); return z === TZ ? d : Utilities.parseDate(Utilities.formatDate(d, TZ, WALL_), z, WALL_); }
@@ -931,7 +931,7 @@ function setCustomerPin(auth, id, pin) {
 
 /** One-time: shift dates the API wrote (10–11 Dec) in the sheet's time zone back to Jakarta wall-clock. Run from the editor once. */
 function fixApiDates() {
-  const z = ss_().getSpreadsheetTimeZone();
+  const z = ss_().getSpreadsheetTimeZone() || 'GMT';
   if (z === TZ) { Logger.log('Sheet already in Jakarta time; nothing to fix'); return; }
   const fixCols = { Orders: ['Order Date', 'Delivery Date', 'Confirmed At', 'Approved At', 'Last Edited At'],
     New_Customers: ['Requested At', 'Reviewed At'], App_Access: ['Activated At', 'Last Seen'], App_Push: ['Updated At'] };
