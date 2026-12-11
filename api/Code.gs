@@ -38,6 +38,17 @@ function ss_() { return SpreadsheetApp.openById(OE_ID); }
 function sh_(name) { return ss_().getSheetByName(name); }
 function now_() { return new Date(); }
 function ymd_(d) { return Utilities.formatDate(d, TZ, 'yyyy-MM-dd'); }
+
+/* The sheet's own time zone may differ from Jakarta (AppSheet writes Jakarta wall-clock times).
+   Dates are written/read as Jakarta wall-clock so both apps and the sync script agree. */
+const WALL_ = "yyyy-MM-dd'T'HH:mm:ss";
+function sheetTz_() {
+  const c = CacheService.getScriptCache(); let z = c.get('stz');
+  if (!z) { z = ss_().getSpreadsheetTimeZone(); c.put('stz', z, 21600); }
+  return z;
+}
+function toSheet_(d) { const z = sheetTz_(); return z === TZ ? d : Utilities.parseDate(Utilities.formatDate(d, TZ, WALL_), z, WALL_); }
+function fromSheet_(d) { const z = sheetTz_(); return z === TZ ? d : Utilities.parseDate(Utilities.formatDate(d, z, WALL_), TZ, WALL_); }
 function hex_(n) { let s = ''; while (s.length < n) s += Utilities.getUuid().replace(/-/g, ''); return s.slice(0, n); }
 function num_(v) { if (v === '' || v === null || v === undefined) return null; const n = Number(v); return isNaN(n) ? null : n; }
 function str_(v) { return v === null || v === undefined ? '' : String(v).trim(); }
@@ -52,21 +63,21 @@ function table_(name) {
   for (let i = 1; i < v.length; i++) {
     if (v[i].every(c => c === '' || c === null)) continue;
     const o = { _row: i + 1 };
-    head.forEach((h, j) => { if (h) o[h] = v[i][j]; });
+    head.forEach((h, j) => { if (h) o[h] = v[i][j] instanceof Date ? fromSheet_(v[i][j]) : v[i][j]; });
     rows.push(o);
   }
   return { sh: sh, head: head, rows: rows };
 }
 
 function appendObj_(t, obj) {
-  const row = t.head.map(h => (h in obj ? obj[h] : ''));
+  const row = t.head.map(h => (h in obj ? (obj[h] instanceof Date ? toSheet_(obj[h]) : obj[h]) : ''));
   t.sh.appendRow(row);
 }
 
 function setCells_(t, rowNum, obj) {
   Object.keys(obj).forEach(k => {
     const c = t.head.indexOf(k);
-    if (c >= 0) t.sh.getRange(rowNum, c + 1).setValue(obj[k]);
+    if (c >= 0) t.sh.getRange(rowNum, c + 1).setValue(obj[k] instanceof Date ? toSheet_(obj[k]) : obj[k]);
   });
 }
 
@@ -397,11 +408,15 @@ function setStatus(auth, id, action, reason) {
     const st = str_(o.Status);
     const set = { 'Last Edited At': now_() };
     let notify = null;
+    const req = str_(o['New Customer Request ID']);
+    const reqSt = req ? str_((table_('New_Customers').rows.find(x => str_(x['Request ID']) === req) || {}).Status) || 'Pending' : '';
     if (action === 'confirm') {
       if (st !== 'Submitted' || !isAdmin_(u)) throw new Error('Tidak bisa konfirmasi order ini.');
+      if (req && ['Confirmed', 'Approved'].indexOf(reqSt) < 0) throw new Error('Pelanggan baru belum dicek. Buka tab Pelanggan Baru dan konfirmasi pelanggannya dulu.');
       Object.assign(set, { Status: 'Confirmed', 'Confirmed By': u.email, 'Confirmed At': now_() }); notify = 'Confirmed';
     } else if (action === 'approve') {
       if (st !== 'Confirmed' || !isManager_(u)) throw new Error('Tidak bisa approve order ini.');
+      if (req && reqSt !== 'Approved') throw new Error('Pelanggan baru belum di-approve. Approve pelanggannya dulu di tab Pelanggan Baru.');
       Object.assign(set, { Status: 'Approved', 'Approved By': u.email, 'Approved At': now_() }); notify = 'Approved';
     } else if (action === 'cancel') {
       const own = low_(o['Sales Rep Email']) === u.email;
@@ -489,16 +504,54 @@ function createNewCustomer_(u, nc) {
   return id;
 }
 
-/** "lat, lng" from coordinates or a Google Maps link; '' for 0,0 / junk. Links without coordinates are kept as-is. */
+/** "lat, lng" from coordinates or a Google Maps link (short maps.app.goo.gl links are followed); '' for 0,0 / junk. */
 function cleanPin_(v) {
   v = str_(v);
-  const m = v.match(/(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/) || v.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
-  if (m) {
+  const pick = t => {
+    const m = t.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) || t.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) ||
+      t.match(/[?&](?:q|query|ll|destination)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/) || t.match(/^\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$/);
+    if (!m) return '';
     const a = Number(m[1]), b = Number(m[2]);
-    if (Math.abs(a) < 0.01 && Math.abs(b) < 0.01) return '';
+    if (!isFinite(a) || !isFinite(b) || (Math.abs(a) < 0.01 && Math.abs(b) < 0.01)) return '';
     return a.toFixed(6) + ', ' + b.toFixed(6);
+  };
+  let got = pick(v);
+  if (got) return got;
+  const url = (v.match(/https?:\/\/\S+/) || [])[0];
+  if (!url) return '';
+  // follow redirects (maps.app.goo.gl → google.com/maps/place/...@lat,lng...)
+  let u = url;
+  for (let i = 0; i < 6; i++) {
+    try {
+      const r = UrlFetchApp.fetch(u, { followRedirects: false, muteHttpExceptions: true, headers: { 'User-Agent': 'Mozilla/5.0' } });
+      const loc = r.getHeaders().Location || r.getHeaders().location;
+      got = pick(decodeURIComponent(loc || '')) || (loc ? '' : pick(r.getContentText().slice(0, 200000)));
+      if (got) return got;
+      if (!loc) break;
+      u = loc;
+    } catch (e) { break; }
   }
-  return /^https?:\/\//.test(v) ? v : '';
+  return url;   // keep the link even if we could not read coordinates from it
+}
+
+/** Front end: turn a pasted Google Maps link into coordinates (to show the user before saving). */
+function resolvePin(auth, v) { auth_(auth); return cleanPin_(v); }
+
+/** Storefront photo for the in-app viewer (no Google login needed). */
+function getPhoto(auth, id) {
+  const u = auth_(auth);
+  if (!isAdmin_(u)) throw new Error('Hanya admin/manager.');
+  const r = table_('New_Customers').rows.find(x => str_(x['Request ID']) === id);
+  const ref = r ? str_(r['Storefront Photo']) : '';
+  if (!ref) throw new Error('Tidak ada foto.');
+  let file = null;
+  const m = ref.match(/\/d\/([\w-]{20,})/) || ref.match(/[?&]id=([\w-]{20,})/);
+  if (m) file = DriveApp.getFileById(m[1]);
+  else { const it = DriveApp.getFilesByName(ref.split('/').pop()); if (it.hasNext()) file = it.next(); }
+  if (!file) throw new Error('File foto tidak ditemukan.');
+  const b = file.getBlob();
+  if (b.getBytes().length > 4.5e6) throw new Error('Foto terlalu besar untuk ditampilkan.');
+  return 'data:' + b.getContentType() + ';base64,' + Utilities.base64Encode(b.getBytes());
 }
 
 /** Place/address search for the new-customer form (Apps Script Maps service: free, no API key). */
@@ -546,6 +599,9 @@ function decideCustomer(auth, id, action, note) {
       if (!isAdmin_(u) || ['Pending', 'Confirmed'].indexOf(st) < 0) throw new Error('Tidak bisa tolak.');
       if (!str_(note)) throw new Error('Isi alasan penolakan.');
       setCells_(t, r._row, { Status: 'Rejected', 'Admin Note': str_(note), 'Reviewed By': u.email, 'Reviewed At': now_() });
+      const ot = table_('Orders');
+      ot.rows.filter(o => str_(o['New Customer Request ID']) === id && ['Submitted', 'Confirmed', 'Approved'].indexOf(str_(o.Status)) >= 0)
+        .forEach(o => setCells_(ot, o._row, { Status: 'Cancelled', 'Status Reason': 'Pelanggan baru ditolak: ' + str_(note), 'Last Edited At': now_() }));
     } else throw new Error('Aksi tidak dikenal.');
     return { id: id };
   });
@@ -620,7 +676,7 @@ function savePush(auth, sub, label) {
     const sh = pushSheet_();
     const rows = readPush_();
     const hit = rows.find(r => r.endpoint === sub.endpoint);
-    const vals = [u.email, sub.endpoint, JSON.stringify(sub), str_(label), now_()];
+    const vals = [u.email, sub.endpoint, JSON.stringify(sub), str_(label), toSheet_(now_())];
     if (hit) sh.getRange(hit.row, 1, 1, vals.length).setValues([vals]);
     else sh.appendRow(vals);
     return true;
@@ -855,7 +911,7 @@ function setup() {
 const API = {
   activate: activate, boot: boot, listOrders: listOrders, lastPrices: lastPrices, saveOrder: saveOrder,
   setStatus: setStatus, saveTally: saveTally, decideCustomer: decideCustomer,
-  searchPlace: searchPlace, setCustomerPin: setCustomerPin, getPushKey: getPushKey, savePush: savePush, removePush: removePush, getPushMsg: getPushMsg,
+  searchPlace: searchPlace, resolvePin: resolvePin, getPhoto: getPhoto, setCustomerPin: setCustomerPin, getPushKey: getPushKey, savePush: savePush, removePush: removePush, getPushMsg: getPushMsg,
 };
 
 /** Admin/manager sets or fixes the shop location of a new-customer request before approval. */
@@ -871,6 +927,33 @@ function setCustomerPin(auth, id, pin) {
     setCells_(t, r._row, { 'Map Pin': v });
     return { pin: v };
   });
+}
+
+/** One-time: shift dates the API wrote (10–11 Dec) in the sheet's time zone back to Jakarta wall-clock. Run from the editor once. */
+function fixApiDates() {
+  const z = ss_().getSpreadsheetTimeZone();
+  if (z === TZ) { Logger.log('Sheet already in Jakarta time; nothing to fix'); return; }
+  const fixCols = { Orders: ['Order Date', 'Delivery Date', 'Confirmed At', 'Approved At', 'Last Edited At'],
+    New_Customers: ['Requested At', 'Reviewed At'], App_Access: ['Activated At', 'Last Seen'], App_Push: ['Updated At'] };
+  const since = new Date('2026-12-10T00:00:00Z').getTime();
+  let n = 0;
+  Object.keys(fixCols).forEach(name => {
+    const sh = sh_(name); const v = sh.getDataRange().getValues(); const head = v[0].map(String);
+    fixCols[name].forEach(col => {
+      const c = head.indexOf(col); if (c < 0) return;
+      for (let i = 1; i < v.length; i++) {
+        const d = v[i][c];
+        if (!(d instanceof Date) || d.getTime() < since) continue;
+        const apiWritten = d.getMilliseconds() !== 0 ||
+          (col === 'Delivery Date' && Utilities.formatDate(d, z, 'HH:mm:ss') === Utilities.formatDate(new Date('2026-01-01T00:00:00+07:00'), z, 'HH:mm:ss'));
+        if (!apiWritten) continue;
+        // value was a real instant stored in sheet tz; rewrite as Jakarta wall-clock
+        const fixed = Utilities.parseDate(Utilities.formatDate(d, TZ, WALL_), z, WALL_);
+        sh.getRange(i + 1, c + 1).setValue(fixed); n++;
+      }
+    });
+  });
+  Logger.log('fixed ' + n + ' cells');
 }
 
 /** Editor check for place search. */

@@ -297,16 +297,22 @@ function openOrder(id) {
     '</table><div class="total"><span>Total</span><span>' + rp(o.total) + '</span></div>' +
     (tallyOn ? '<div class="hint">Isi berat aktual (kg) per produk; tersimpan otomatis. Setelah semua terisi, tekan <b>Tandai Terkirim</b>.</div>' : '') + '</div>';
   const A = [];
-  if (o.status === 'Submitted' && isAdmin()) A.push(['confirm', 'Konfirmasi', 'pri']);
-  if (o.status === 'Confirmed' && isMgr()) A.push(['approve', 'Approve', 'pri']);
+  const ncOk = !nc || nc.status === 'Approved', ncSeen = !nc || ['Confirmed', 'Approved'].includes(nc.status);
+  if (o.status === 'Submitted' && isAdmin() && ncSeen) A.push(['confirm', 'Konfirmasi', 'pri']);
+  if (o.status === 'Confirmed' && isMgr() && ncOk) A.push(['approve', 'Approve', 'pri']);
+  const ncBlock = nc && ((o.status === 'Submitted' && isAdmin() && !ncSeen) || (o.status === 'Confirmed' && isMgr() && !ncOk));
   if (o.status === 'Approved' && isWh()) A.push(['deliver', 'Tandai Terkirim', 'ok']);
   if (['Approved', 'Delivered'].includes(o.status) && isAdmin()) A.push(o.entered ? ['unenter', 'Batal tandai input', 'sec'] : ['entered', 'Tandai Sudah Input', 'ok']);
   if ((o.status === 'Submitted' && (own || isAdmin())) || (o.status === 'Confirmed' && isAdmin()) || (o.status === 'Approved' && isMgr())) A.push(['edit', 'Ubah', 'sec']);
   if ((o.status === 'Submitted' && own) || (['Submitted', 'Confirmed', 'Approved'].includes(o.status) && isAdmin()) || (o.status === 'Delivered' && isMgr())) A.push(['cancel', 'Batalkan', 'warn']);
   if (o.status === 'Cancelled' && isMgr()) A.push(['reopen', 'Buka lagi', 'sec']);
+  if (ncBlock) h += '<div class="pushrow" style="margin-top:12px"><span class="txt">⚠️ Pelanggan baru <b>' + esc(nc.business) + '</b> harus ' +
+    (nc.status === 'Pending' ? 'dicek admin' : 'di-approve manager') + ' dulu sebelum order ini bisa ' + (o.status === 'Submitted' ? 'dikonfirmasi' : 'di-approve') + '.</span>' +
+    '<button class="btn pri" id="goNc">Buka</button></div>';
   if (A.length) h += '<div class="acts">' + A.map(a => '<button class="btn ' + a[2] + '" data-a="' + a[0] + '">' + a[1] + '</button>').join('') + '</div>';
   openSheet(h);
   $('xBtn').onclick = closeSheet;
+  if ($('goNc')) $('goNc').onclick = () => { closeSheet(); TAB = 'customers'; UI.customers = { status: nc.status, q: nc.business }; render(); };
   $('sheetIn').querySelectorAll('[data-a]').forEach(b => b.onclick = () => orderAction(o, b.dataset.a));
   $('sheetIn').querySelectorAll('.tally').forEach(inp => inp.onchange = async () => {
     const v = inp.value.trim().replace(',', '.');
@@ -385,13 +391,15 @@ function drawForm() {
       '<div class="grid2"><div><label>NPWP (opsional)</label><input id="nc_npwp" value="' + esc(nc.npwp || '') + '"></div>' +
       '<div><label>NIB (opsional)</label><input id="nc_nib" value="' + esc(nc.nib || '') + '"></div></div>' +
       '<label>Foto depan toko (opsional)</label><input id="nc_photo" type="file" accept="image/*" capture="environment">' +
-      '<label>Cari lokasi di Google Maps</label><div class="row"><input id="placeQ" placeholder="mis. McDonald\'s Kemang Raya" autocomplete="off">' +
-      '<button type="button" class="btn sec" id="placeBtn" style="flex:none">Cari</button></div><div id="placeRes"></div>' +
-      '<label>Titik lokasi toko</label><div class="row"><input id="nc_mapPin" placeholder="otomatis dari GPS, atau tempel link Google Maps" value="' + esc(nc.mapPin || '') + '">' +
-      '<button type="button" class="btn sec" id="gpsBtn" style="flex:none">📍 Ambil</button></div>' +
-      '<div class="hint" id="gpsHint">' + (validPin(nc.mapPin) ? 'Titik terekam: ' + esc(validPin(nc.mapPin)) : 'Belum ada titik. Tekan <b>📍 Ambil</b> saat berada di toko, atau tempel link Google Maps toko.') + '</div>'
+      '<label>Titik lokasi toko</label>' +
+      '<div class="hint" style="font-size:13px;margin-bottom:6px">📍 <b>Jika Anda berada di lokasi outlet, tekan tombol Ambil.</b></div>' +
+      '<div class="row"><input id="nc_mapPin" placeholder="titik lokasi / link Google Maps" value="' + esc(nc.mapPin || '') + '">' +
+      '<button type="button" class="btn pri" id="gpsBtn" style="flex:none">📍 Ambil</button></div>' +
+      '<div class="hint" id="gpsHint">' + (validPin(nc.mapPin) ? '✅ Titik terekam: ' + esc(validPin(nc.mapPin)) : 'Belum ada titik lokasi.') + '</div>' +
+      mapsHelp('mh', (nc.business || '') + ' ' + (nc.outletName || ''))
     )) +
     '<label>Alamat kirim</label><textarea id="address">' + esc(F.address) + '</textarea>' +
+    '<label>Patokan / catatan lokasi (opsional)</label><input id="landmark" placeholder="mis. ruko nomor 2 dari pintu masuk, pagar hijau" value="' + esc(F.landmark || '') + '">' +
     '<div class="grid2"><div><label>Tanggal kirim</label><input id="delivery" type="date" value="' + esc(F.delivery) + '"></div>' +
     '<div><label>Gudang</label><select id="wh"><option>Nambo</option><option>Bandung</option></select></div></div>' +
     '<div class="grid2"><div><label>Pembayaran</label><select id="pay"><option>CBD</option><option>COD</option><option>Credit</option></select></div>' +
@@ -414,28 +422,23 @@ function drawForm() {
     }, e => { $('gpsHint').innerHTML = 'Lokasi gagal diambil (' + esc(e.message) + '). Izinkan akses <b>Lokasi</b> untuk situs ini, nyalakan GPS, lalu coba lagi — atau tempel link Google Maps.'; },
     { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
   };
-  if ($('placeBtn')) {
-    const go = async () => {
-      const q = $('placeQ').value.trim();
-      if (q.length < 3) return msg('Ketik nama tempat / alamat (minimal 3 huruf).', 'err');
-      $('placeRes').innerHTML = '<div class="hint">Mencari…</div>';
-      try {
-        const r = await run('searchPlace', AUTH, q);
-        $('placeRes').innerHTML = r.length ? r.map((x, i) => '<div class="line" style="cursor:pointer" data-p="' + i + '"><b style="font-size:14px">' + esc(x.address) + '</b>' +
-          '<div class="hint">' + x.lat.toFixed(6) + ', ' + x.lng.toFixed(6) + (x.exact ? '' : ' · perkiraan area') +
-          ' · <a target="_blank" href="https://www.google.com/maps/search/?api=1&query=' + x.lat + ',' + x.lng + '" onclick="event.stopPropagation()">cek di peta</a></div></div>').join('')
-          : '<div class="hint">Tidak ditemukan. Coba tambahkan nama jalan / kecamatan, atau tempel link Google Maps di bawah.</div>';
-        $('placeRes').querySelectorAll('[data-p]').forEach(d => d.onclick = () => {
-          const x = r[d.dataset.p], v = x.lat.toFixed(6) + ', ' + x.lng.toFixed(6);
-          readForm(); F.newCustomer.mapPin = v;
-          if (!F.address.trim()) F.address = x.address;
-          drawForm(); msg('Lokasi dipilih: ' + esc(x.address), 'ok');
-        });
-      } catch (e) { $('placeRes').innerHTML = '<div class="hint">Gagal mencari: ' + errText(e) + '</div>'; }
-    };
-    $('placeBtn').onclick = go;
-    $('placeQ').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
-  }
+  if ($('mh_go')) wireMapsHelp('mh', v => { F.newCustomer.mapPin = v; $('nc_mapPin').value = v; $('gpsHint').innerHTML = '✅ Titik terekam dari link: ' + esc(v); });
+  if ($('nc_mapPin')) $('nc_mapPin').onchange = async () => {
+    const raw = $('nc_mapPin').value.trim(); if (!raw) return;
+    $('gpsHint').textContent = 'Membaca lokasi…';
+    try { const v = await run('resolvePin', AUTH, raw); F.newCustomer.mapPin = v || raw; $('nc_mapPin').value = F.newCustomer.mapPin;
+      $('gpsHint').innerHTML = validPin(v) ? '✅ Titik terekam: ' + esc(v) : 'Link tersimpan, tapi titik tidak terbaca. Coba salin link dari tombol Bagikan di Google Maps.'; }
+    catch (e) { $('gpsHint').textContent = errText(e); }
+  };
+  if ($('nc_photo')) $('nc_photo').onchange = async () => {
+    const f = $('nc_photo').files[0]; if (!f) return;
+    const data = await photoData(f); if (!data) return;
+    F.photoData = data;
+    const a = document.createElement('a');
+    a.href = data; a.download = 'Toko_' + ((F.newCustomer.business || $('nc_business').value || 'baru').replace(/[^\w]+/g, '_')) + '_' + todayYmd() + '.jpg';
+    document.body.appendChild(a); a.click(); a.remove();
+    msg('Foto tersimpan juga di HP (folder Download).', 'ok');
+  };
   $('wh').value = F.wh; $('pay').value = F.pay; $('type').value = F.type;
   $('pay').onchange = () => { readForm(); drawForm(); };
   $('type').onchange = () => { readForm(); drawLines(); };
@@ -510,6 +513,7 @@ function readForm() {
   if (g('type') !== undefined) F.type = g('type');
   if (g('top') !== undefined) F.top = parseNum(g('top'));
   if (g('notes') !== undefined) F.notes = g('notes');
+  if (g('landmark') !== undefined) F.landmark = g('landmark');
   if (g('outlet') !== undefined) F.outlet = g('outlet');
   if (g('newOutlet') !== undefined) F.newOutlet = g('newOutlet');
   ['business', 'pic', 'phone', 'category', 'outletName', 'npwp', 'nib', 'mapPin'].forEach(k => { const v = g('nc_' + k); if (v !== undefined) F.newCustomer[k] = v; });
@@ -541,6 +545,27 @@ function picker(inp, box, search, choose) {
   inp.onblur = () => setTimeout(() => { if (!box.matches(':hover') && document.activeElement !== inp) box.classList.add('hidden'); }, 300);
 }
 document.addEventListener('click', e => { if (!e.target.closest('.pick')) document.querySelectorAll('.pick .list').forEach(b => b.classList.add('hidden')); });
+function mapsHelp(id, q) {
+  return '<div class="card" style="background:#f9fafb;margin:8px 0 0;padding:10px">' +
+    '<div class="hint" style="font-size:13px"><b>Tidak di lokasi?</b> Cari tempatnya di Google Maps:</div>' +
+    '<div class="row" style="margin-top:6px"><input id="' + id + '_q" placeholder="nama toko / alamat" value="' + esc(q.trim()) + '">' +
+    '<button type="button" class="btn sec" id="' + id + '_go" style="flex:none">Buka Maps</button></div>' +
+    '<ol class="hint" style="font-size:13px;margin:8px 0 6px;padding-left:18px"><li>Di Google Maps, pilih tempat yang benar</li><li>Tekan <b>Bagikan</b> → <b>Salin link</b></li><li>Kembali ke aplikasi ini, tekan <b>Tempel link</b></li></ol>' +
+    '<button type="button" class="btn pri block" id="' + id + '_paste">📋 Tempel link</button></div>';
+}
+function wireMapsHelp(id, onPin) {
+  $(id + '_go').onclick = () => { const q = $(id + '_q').value.trim(); window.open('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q || 'restoran'), '_blank'); };
+  $(id + '_paste').onclick = async () => {
+    let t = '';
+    try { t = await navigator.clipboard.readText(); } catch (e) {}
+    if (!t) t = prompt('Tempel link Google Maps di sini:') || '';
+    t = t.trim(); if (!t) return;
+    try { busy(true, 'Membaca lokasi…'); const v = await run('resolvePin', AUTH, t);
+      if (!validPin(v)) { msg('Link tidak berisi titik lokasi. Di Google Maps pilih tempatnya dulu, lalu Bagikan → Salin link.', 'err'); return; }
+      onPin(v); msg('Lokasi didapat: ' + esc(v), 'ok'); }
+    catch (e) { msg(errText(e), 'err'); } finally { busy(false); }
+  };
+}
 function photoData(file) {
   return new Promise(res => {
     if (!file) return res('');
@@ -555,8 +580,8 @@ async function saveForm() {
   readForm();
   const p = {
     id: F.id, custType: F.custType, custId: F.custId, outlet: F.outlet === '__new' ? '' : F.outlet, newOutlet: F.outlet === '__new' ? F.newOutlet : (F.newOutlet || ''),
-    address: F.address, delivery: F.delivery, type: F.type, pay: F.pay, top: F.top, wh: F.wh, notes: F.notes, location: F.location || '',
-    newCustomer: Object.assign({}, F.newCustomer, { payment: F.pay }),
+    address: F.address.trim() + ((F.landmark || '').trim() ? ' (Patokan: ' + F.landmark.trim() + ')' : ''), delivery: F.delivery, type: F.type, pay: F.pay, top: F.top, wh: F.wh, notes: F.notes, location: F.location || '',
+    newCustomer: Object.assign({}, F.newCustomer, { payment: F.pay, address: F.address.trim() + ((F.landmark || '').trim() ? ' (Patokan: ' + F.landmark.trim() + ')' : '') }),
     lines: F.lines.map(l => ({ id: l.id, sku: l.sku, unit: l.unit, qty: parseNum(l.qty), price: F.type === 'Sample' ? (parseNum(l.price) || 0) : parseNum(l.price), last: l.last, note: l.note })),
   };
   if (p.custType === 'Existing' && !p.custId) return msg('Pilih pelanggan dulu.', 'err');
@@ -569,7 +594,7 @@ async function saveForm() {
   if (bad) return msg('Lengkapi qty dan harga untuk semua produk.', 'err');
   try {
     busy(true, F.id ? 'Menyimpan…' : 'Mengirim order…');
-    if (p.custType === 'New' && !F.newCustomer.locked && $('nc_photo') && $('nc_photo').files[0]) p.newCustomer.photo = await photoData($('nc_photo').files[0]);
+    if (p.custType === 'New' && !F.newCustomer.locked) p.newCustomer.photo = F.photoData || ($('nc_photo') && $('nc_photo').files[0] ? await photoData($('nc_photo').files[0]) : '');
     const r = await run('saveOrder', AUTH, p);
     store('order_wh', F.wh);
     msg((F.id ? 'Perubahan tersimpan: ' : 'Order terkirim: ') + esc(r.id), 'ok');
@@ -602,7 +627,7 @@ function renderCustomers() {
         '<span>Outlet</span><span>' + esc(c.outletName || '-') + '</span><span>Alamat</span><span>' + esc(c.address || '-') +
         ' · ' + mapLink(c.mapPin, c.address) + '</span>' +
         (c.npwp || c.nib ? '<span>NPWP/NIB</span><span>' + esc(c.npwp || '-') + ' / ' + esc(c.nib || '-') + '</span>' : '') +
-        (/^https?:/.test(c.photo) ? '<span>Foto</span><span><a target="_blank" href="' + esc(c.photo) + '">lihat foto</a></span>' : '') +
+        (c.photo ? '<span>Foto</span><span><a href="#" data-photo="' + esc(c.id) + '">lihat foto</a></span>' : '') +
         '<span>Diminta</span><span>' + esc(nameOf(c.by)) + ' · ' + fmtDT(c.at) + '</span>' +
         (ord ? '<span>Order</span><span><a href="#" data-o="' + esc(ord.id) + '">' + esc(ord.id) + '</a> · ' + rp(ord.total) + '</span>' : '') +
         (c.assigned ? '<span>ID pelanggan</span><span>' + esc(c.assigned) + '</span>' : '') +
@@ -613,6 +638,13 @@ function renderCustomers() {
   $('view').querySelectorAll('.chip').forEach(b => b.onclick = () => { st.status = b.dataset.v; renderCustomers(); renderTabs(); });
   $('q').oninput = e => { st.q = e.target.value; renderCustomers(); const q2 = $('q'); q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); };
   $('view').querySelectorAll('[data-o]').forEach(a => a.onclick = e => { e.preventDefault(); openOrder(a.dataset.o); });
+  $('view').querySelectorAll('[data-photo]').forEach(a => a.onclick = async e => {
+    e.preventDefault();
+    try { busy(true, 'Memuat foto…'); const src = await run('getPhoto', AUTH, a.dataset.photo);
+      openSheet('<div class="hd"><b>Foto toko</b><button class="btn sec" id="xBtn">Tutup</button></div><img src="' + src + '" style="width:100%;border-radius:12px;margin-top:10px">');
+      $('xBtn').onclick = closeSheet; }
+    catch (err) { msg(errText(err), 'err'); } finally { busy(false); }
+  });
   $('view').querySelectorAll('[data-c]').forEach(b => b.onclick = async () => {
     if (b.dataset.a === 'pin') return pinSheet(DATA.newCustomers.find(c => c.id === b.dataset.c));
     let note = '';
@@ -624,31 +656,12 @@ function renderCustomers() {
 
 function pinSheet(c) {
   openSheet('<div class="hd"><b>Lokasi ' + esc(c.business) + '</b><button class="btn sec" id="xBtn">Tutup</button></div>' +
-    '<div class="card"><div class="hint" style="font-size:13px">Cari nama toko / alamat seperti di Google Maps, lalu <b>ketuk hasil yang benar</b>. Lokasi langsung tersimpan — tidak perlu keluar dari aplikasi.</div>' +
-    '<label>Cari</label><div class="row"><input id="pq" value="' + esc((c.business + ' ' + (c.address || '')).trim()) + '">' +
-    '<button class="btn pri" id="pgo" style="flex:none">Cari</button></div><div id="pres"></div>' +
-    '<label>Atau tempel link Google Maps toko</label><div class="row"><input id="plink" placeholder="https://maps.app.goo.gl/…">' +
-    '<button class="btn sec" id="psave" style="flex:none">Simpan</button></div>' +
-    '<div class="hint">Link "maps.app.goo.gl" yang dibagikan dari aplikasi Google Maps juga bisa.</div></div>');
+    '<div class="card">' + (c.address ? '<div class="hint">Alamat: ' + esc(c.address) + '</div>' : '') + mapsHelp('ph', c.business + ' ' + (c.address || '')) + '</div>');
   $('xBtn').onclick = closeSheet;
-  const save = async v => {
+  wireMapsHelp('ph', async v => {
     try { busy(true, 'Menyimpan lokasi…'); await run('setCustomerPin', AUTH, c.id, v); closeSheet(); msg('Lokasi tersimpan untuk ' + esc(c.business), 'ok'); await load(true); }
     catch (e) { msg(errText(e), 'err'); } finally { busy(false); }
-  };
-  const go = async () => {
-    const q = $('pq').value.trim(); if (q.length < 3) return;
-    $('pres').innerHTML = '<div class="hint">Mencari…</div>';
-    try {
-      const r = await run('searchPlace', AUTH, q);
-      $('pres').innerHTML = r.length ? r.map((x, i) => '<div class="line" style="cursor:pointer" data-p="' + i + '"><b style="font-size:14px">' + esc(x.address) + '</b>' +
-        '<div class="hint">' + (x.exact ? 'Tempat / alamat tepat' : 'Perkiraan area') + ' · ketuk untuk pilih</div></div>').join('')
-        : '<div class="hint">Tidak ditemukan. Coba kata lain (nama jalan / kecamatan), atau tempel link Google Maps di bawah.</div>';
-      $('pres').querySelectorAll('[data-p]').forEach(d => d.onclick = () => { const x = r[d.dataset.p]; save(x.lat.toFixed(6) + ', ' + x.lng.toFixed(6)); });
-    } catch (e) { $('pres').innerHTML = '<div class="hint">Gagal mencari: ' + errText(e) + '</div>'; }
-  };
-  $('pgo').onclick = go; $('pq').onkeydown = e => { if (e.key === 'Enter') go(); };
-  $('psave').onclick = () => { const v = $('plink').value.trim(); if (!v) return msg('Tempel link Google Maps dulu.', 'err'); save(v); };
-  go();
+  });
 }
 
 /* ---------- production plan ---------- */
