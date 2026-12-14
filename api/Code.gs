@@ -998,3 +998,24 @@ function testPin() {
   ['https://maps.google.com/?q=Mie+Gacoan+Kemang,+Jl.+Kemang+Raya&ftid=0x2e69f1b2c0000001:0x1',
    'https://www.google.com/maps/place/Monas/@-6.1753924,106.8245779,17z'].forEach(u => Logger.log(u.slice(0, 40) + ' -> ' + cleanPin_(u)));
 }
+
+/** Editor helper: add (or update) app users and issue their activation links. Returns the links. */
+function addOpsUsers() {
+  const ref = users_().find(u => u.role === 'Warehouse') || {};
+  const add = [
+    { Email: 'pandu.ops@profoods.id', Name: 'Pandu', Role: 'Warehouse', Warehouse: ref.warehouse || 'Nambo', Active: 'Yes' },
+    { Email: 'wahyudin.ops@profoods.id', Name: 'Wahyudin', Role: 'Warehouse', Warehouse: ref.warehouse || 'Nambo', Active: 'Yes' },
+  ];
+  const sh = ss_().getSheetByName('Users');
+  const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+  const have = users_().map(u => u.email);
+  add.forEach(a => {
+    if (have.includes(low_(a.Email))) return;
+    sh.appendRow(head.map(h => a[h] !== undefined ? a[h] : ''));
+  });
+  issueLinks();
+  const out = table_('App_Access').rows.filter(r => add.some(a => low_(a.Email) === low_(r.Email)))
+    .map(r => r.Name + ' (' + r.Role + '): ' + r.Link);
+  Logger.log('Users head: ' + head.join(' | ') + '\nRef warehouse user: ' + JSON.stringify(ref) + '\n' + out.join('\n'));
+  return out;
+}
