@@ -81,10 +81,21 @@ function setCells_(t, rowNum, obj) {
   });
 }
 
+/* Notifications raised inside a lock are queued and sent after the lock is released,
+   so slow push delivery never blocks other users' saves. */
+let NOTIFY_Q_ = null;
 function withLock_(fn) {
   const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
-  try { return fn(); } finally { lock.releaseLock(); }
+  if (!lock.tryLock(30000)) throw new Error('Server sedang sibuk, coba lagi sebentar.');
+  const outer = NOTIFY_Q_ === null;
+  if (outer) NOTIFY_Q_ = [];
+  let res;
+  try { res = fn(); } finally { lock.releaseLock(); }
+  if (outer) {
+    const q = NOTIFY_Q_; NOTIFY_Q_ = null;
+    q.forEach(a => { try { sendStatus_.apply(null, a); } catch (e) { console.log('notify failed: ' + e); } });
+  }
+  return res;
 }
 
 /* ------------------------------------------------------------------ */
@@ -456,12 +467,13 @@ function saveTally(auth, lineId, kg) {
     const ot = table_('Orders');
     const o = ot.rows.find(x => str_(x['Order ID']) === str_(l['Order ID']));
     if (!o || ['Approved', 'Delivered'].indexOf(str_(o.Status)) < 0) throw new Error('Tally hanya untuk order yang sudah di-approve.');
-    const prods = allProducts_();
     const kgv = num_(kg);
-    const calc = lineCalc_({ unit: str_(l['Input Unit']), qty: l['Qty Input'], price: l.Price, kgAct: kgv }, prods[str_(l.SKU)] || { pack: num_(l['Pack Kg']) }, str_(o['Order Type']));
-    setCells_(lt, l._row, { 'Qty Kg Actual': calc['Qty Kg Actual'], 'Billing Unit': calc['Billing Unit'], 'Billing Qty': calc['Billing Qty'], 'Line Total': calc['Line Total'] });
-    const lt2 = table_('Order_Lines');
-    const total = lt2.rows.filter(x => str_(x['Order ID']) === str_(o['Order ID'])).reduce((s, x) => s + (num_(x['Line Total']) || 0), 0);
+    // Pack size is already stored on the line, so no product lookup is needed here.
+    const calc = lineCalc_({ unit: str_(l['Input Unit']), qty: l['Qty Input'], price: l.Price, kgAct: kgv }, { pack: num_(l['Pack Kg']) }, str_(o['Order Type']));
+    const upd = { 'Qty Kg Actual': calc['Qty Kg Actual'], 'Billing Unit': calc['Billing Unit'], 'Billing Qty': calc['Billing Qty'], 'Line Total': calc['Line Total'] };
+    setCells_(lt, l._row, upd);
+    Object.assign(l, upd);
+    const total = lt.rows.filter(x => str_(x['Order ID']) === str_(o['Order ID'])).reduce((s, x) => s + (num_(x['Line Total']) || 0), 0);
     setCells_(ot, o._row, { 'Total Value': Math.round(total * 100) / 100, 'Last Edited At': now_() });
     return { total: total };
   });
@@ -643,6 +655,9 @@ function decideCustomer(auth, id, action, note) {
 /* ------------------------------------------------------------------ */
 
 function notifyStatus_(id, status, o) {
+  if (NOTIFY_Q_) NOTIFY_Q_.push([id, status, o]); else sendStatus_(id, status, o);
+}
+function sendStatus_(id, status, o) {
   const cust = str_(o['Customer Name']);
   const val = 'Rp ' + Math.round(num_(o['Total Value']) || 0).toLocaleString('id-ID');
   const wh = str_(o.Warehouse);

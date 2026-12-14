@@ -144,6 +144,16 @@ const UI = {};   // per-tab list state: {q, status, sort, wh}
 
 /* ---------- plumbing ---------- */
 async function run(action, ...args) {
+  for (let i = 0; ; i++) {
+    try { return await run1(action, args); }
+    catch (e) {
+      // Server busy (another save in progress): wait and retry automatically, up to 2 times.
+      if (i < 2 && /kunci|lock|sibuk|busy/i.test(String(e && e.message))) { await new Promise(r => setTimeout(r, 1500 + i * 2000)); continue; }
+      throw e;
+    }
+  }
+}
+async function run1(action, args) {
   let res;
   try { res = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: action, args: args }) }); }
   catch (e) { throw new Error('Tidak ada koneksi internet. Coba lagi.'); }
@@ -314,9 +324,15 @@ function openOrder(id) {
   $('xBtn').onclick = closeSheet;
   if ($('goNc')) $('goNc').onclick = () => { closeSheet(); TAB = 'customers'; UI.customers = { status: nc.status, q: nc.business }; render(); };
   $('sheetIn').querySelectorAll('[data-a]').forEach(b => b.onclick = () => orderAction(o, b.dataset.a));
-  $('sheetIn').querySelectorAll('.tally').forEach(inp => inp.onchange = async () => {
+  $('sheetIn').querySelectorAll('.tally').forEach(inp => inp.onchange = () => saveTallyInp(o, inp));
+}
+
+/* Save one tally box. Pending saves are tracked so "Tandai Terkirim" can wait for them, and boxes whose save failed are retried. */
+const TALLY_P = {};
+function saveTallyInp(o, inp) {
+  const p = (async () => {
     const v = inp.value.trim().replace(',', '.');
-    if (v && !(Number(v) >= 0)) { msg('Isi angka kg yang benar.', 'err'); return; }
+    if (v && !(Number(v) >= 0)) { msg('Isi angka kg yang benar.', 'err'); return false; }
     try {
       inp.style.background = '#fef3c7';
       await run('saveTally', AUTH, inp.dataset.line, v === '' ? '' : Number(v));
@@ -324,8 +340,11 @@ function openOrder(id) {
       const l = o.lines.find(x => x.id === inp.dataset.line); l.kgAct = v === '' ? null : Number(v);
       const byKg = l.kgAct != null && (l.unit === 'Kg' || !(l.pack > 0)); l.billQty = byKg ? l.kgAct : l.qty; l.total = o.type === 'Sample' ? 0 : l.billQty * l.price;
       o.total = o.lines.reduce((s, x) => s + x.total, 0);
-    } catch (e) { inp.style.background = '#fee2e2'; msg(errText(e), 'err'); }
-  });
+      return true;
+    } catch (e) { inp.style.background = '#fee2e2'; msg(errText(e), 'err'); return false; }
+  })();
+  TALLY_P[inp.dataset.line] = p;
+  return p;
 }
 
 async function orderAction(o, a) {
@@ -333,8 +352,15 @@ async function orderAction(o, a) {
   let reason = '';
   if (a === 'cancel') { reason = prompt('Alasan pembatalan order ' + o.id + ':'); if (!reason) return; }
   if (a === 'deliver' && o.lines.some(l => l.kgAct == null)) {
-    // tally inputs might have just been typed — give the change events a moment
-    await new Promise(r => setTimeout(r, 400));
+    // tally inputs might have just been typed or a save may have failed: wait for pending saves, then retry filled boxes not yet saved
+    busy(true, 'Menyimpan tally…');
+    await new Promise(r => setTimeout(r, 300));
+    await Promise.all(Object.values(TALLY_P));
+    for (const inp of $('sheetIn').querySelectorAll('.tally')) {
+      const l = o.lines.find(x => x.id === inp.dataset.line);
+      if (l && l.kgAct == null && inp.value.trim() !== '') await saveTallyInp(o, inp);
+    }
+    busy(false);
     if (o.lines.some(l => l.kgAct == null)) { msg('Isi tally (kg) untuk semua produk dulu.', 'err'); return; }
   }
   const label = { confirm: 'Konfirmasi', approve: 'Approve', deliver: 'Tandai terkirim', entered: 'Tandai sudah input', unenter: 'Batal tandai', cancel: 'Batalkan', reopen: 'Buka lagi' }[a];
