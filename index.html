@@ -2,6 +2,53 @@
 <html lang="id">
 <head>
 <meta charset="utf-8">
+<script>
+/* Error reports to the PRO App Monitor sheet. Sends only the error text, the place in the code and the phone type;
+   names, emails, links' details and login codes are removed. It can never stop the app. */
+(function () {
+  var APP = 'order', VER = '2026-12-16', TO = 'https://script.google.com/macros/s/AKfycbx0zjGfDQprhlBgfgQ05zT7wrH1AlTeRT2M30YckwB8Eq0LVTLDGR8WkN2mBdp9MfLOHQ/exec';
+  var seen = {}, count = 0, KEY = 'errq.' + APP;
+  if (!/^https?:$/.test(location.protocol) || /^(localhost|127\.|\[::1\])/.test(location.host)) { window.reportErr = window.reportFail = function () {}; return; }
+  function clean(s) {
+    return String(s).replace(/(https?:\/\/[^\s?#]+)[?#]\S*/g, '$1').replace(/[^\s@"']+@[^\s@"']+/g, '[email]')
+      .replace(/\b(?=[\w-]*\d)[\w-]{16,}\b/g, '[code]').replace(/\d{6,}/g, '[number]').slice(0, 250);
+  }
+  function device() {
+    var u = navigator.userAgent, m = u.match(/(Edg|SamsungBrowser|CriOS|Chrome|Firefox|Version)\/(\d+)/) || [];
+    return (/iPhone|iPad/.test(u) ? 'iPhone' : /Android/.test(u) ? 'Android' : 'Computer') + ' ' + (m[1] === 'Version' ? 'Safari' : m[1] || '') + ' ' + (m[2] || '');
+  }
+  function queue(v) { try { if (v) localStorage.setItem(KEY, JSON.stringify(v.slice(-10))); return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) { return []; } }
+  function post(o) {
+    var b = JSON.stringify(o);
+    try { if (navigator.sendBeacon && navigator.sendBeacon(TO, new Blob([b], { type: 'text/plain' }))) return; } catch (e) {}
+    try { fetch(TO, { method: 'POST', body: b, mode: 'no-cors', keepalive: true }).catch(function () {}); } catch (e) {}
+  }
+  function flush() { var q = queue(); if (!q.length || navigator.onLine === false) return; queue([]); q.forEach(post); }
+  window.reportErr = function (msg, where) {
+    try {
+      msg = clean(msg);
+      if (!msg || seen[msg] || count >= 10 || /^Script error\.?$|ResizeObserver loop|extension:\/\//.test(msg)) return;   // each problem once per visit
+      seen[msg] = 1; count++;
+      var o = { app: APP, msg: msg, where: clean(where || location.pathname.split('/').pop() || 'index.html'), ua: device(), v: VER };
+      if (navigator.onLine === false) queue(queue().concat(o)); else post(o);
+    } catch (e) {}
+  };
+  /* For errors the app already catches: reports real faults, not weak signal or normal messages to the user. */
+  window.reportFail = function (e, where) {
+    try {
+      var m = String((e && e.message) || e);
+      if (/Failed to fetch|NetworkError|Load failed|network connection|koneksi internet|tidak bisa dihubungi|aborted/i.test(m)) return;
+      var code = e && /^(Type|Reference|Syntax|Range)Error$/.test(e.name || '');
+      if (code || /\b(Type|Reference|Range)Error\b|sedang sibuk|timed? ?out|Exception|Service|quota|too many times|Unknown action|is not defined|not a function|Cannot (read|find|call)|of (null|undefined)/i.test(m))
+        window.reportErr((code ? e.name + ': ' : '') + m, where);
+    } catch (x) {}
+  };
+  addEventListener('error', function (e) { if (e.message) window.reportErr(e.message, (e.filename || '').split('/').pop().split('?')[0] + ':' + (e.lineno || 0)); });
+  addEventListener('unhandledrejection', function (e) { window.reportFail(e.reason, 'background task'); });
+  addEventListener('online', flush);
+  addEventListener('load', function () { setTimeout(flush, 3000); });
+})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#A5011A">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -165,7 +212,7 @@ function store(k, v) { try { if (v !== undefined) localStorage.setItem(k, v); re
 let msgT;
 function msg(html, kind) { const m = $('msg'); m.className = 'msg ' + (kind || 'ok'); m.innerHTML = html; clearTimeout(msgT); msgT = setTimeout(() => m.classList.add('hidden'), kind === 'err' ? 7000 : 3500); }
 function busy(on, t) { $('busy').textContent = t || 'Memuat…'; $('busy').classList.toggle('hidden', !on); }
-function errText(e) { return esc(e && e.message || e); }
+function errText(e) { reportFail(e, 'shown to user'); return esc(e && e.message || e); }
 function authFailed(e) { if (/Sesi tidak valid|Belum login|sudah tidak aktif/.test(String(e && e.message))) { store('order_auth', ''); showActivate('', errText(e)); } }
 function fmtD(iso) { if (!iso) return ''; const d = new Date(iso.length === 10 ? iso + 'T00:00:00+07:00' : iso); return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', timeZone: 'Asia/Jakarta' }); }
 function fmtDT(iso) { if (!iso) return ''; return new Date(iso).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' }); }
