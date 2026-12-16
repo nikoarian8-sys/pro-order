@@ -6,7 +6,7 @@
 /* Error reports to the PRO App Monitor sheet. Sends only the error text, the place in the code and the phone type;
    names, emails, links' details and login codes are removed. It can never stop the app. */
 (function () {
-  var APP = 'order', VER = '2026-12-16', TO = 'https://script.google.com/macros/s/AKfycbx0zjGfDQprhlBgfgQ05zT7wrH1AlTeRT2M30YckwB8Eq0LVTLDGR8WkN2mBdp9MfLOHQ/exec';
+  var APP = 'order', VER = '2026-12-16b', TO = 'https://script.google.com/macros/s/AKfycbx0zjGfDQprhlBgfgQ05zT7wrH1AlTeRT2M30YckwB8Eq0LVTLDGR8WkN2mBdp9MfLOHQ/exec';
   var seen = {}, count = 0, KEY = 'errq.' + APP;
   if (!/^https?:$/.test(location.protocol) || /^(localhost|127\.|\[::1\])/.test(location.host)) { window.reportErr = window.reportFail = function () {}; return; }
   function clean(s) {
@@ -113,6 +113,7 @@
   .empty { text-align:center; color:var(--muted); padding:30px 10px; }
   .msg { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(16px + env(safe-area-inset-bottom)); max-width:92%; width:600px; padding:12px 14px; border-radius:12px; font-size:14px; z-index:60; box-shadow:0 4px 18px rgba(0,0,0,.18); }
   .msg.ok { background:#dcfce7; color:#14532d; } .msg.err { background:#fee2e2; color:#7f1d1d; } .msg.warn { background:#fef3c7; color:#78350f; }
+  .sheet:not(.hidden) ~ .msg { bottom:calc(88px + env(safe-area-inset-bottom)); }   /* keep the sheet's buttons tappable */
   .busy { position:fixed; inset:0; background:rgba(255,255,255,.6); display:flex; align-items:center; justify-content:center; z-index:70; font-weight:700; color:var(--pri); }
   .sheet { position:fixed; inset:0; background:rgba(0,0,0,.4); z-index:30; display:flex; align-items:flex-end; justify-content:center; }
   .sheet .in { background:var(--bg); width:100%; max-width:640px; max-height:92vh; overflow:auto; border-radius:18px 18px 0 0; padding:14px 14px calc(20px + env(safe-area-inset-bottom)); }
@@ -486,7 +487,7 @@ function drawForm() {
     '<div class="card"><b>Produk</b><div id="lines"></div>' +
     '<label>Tambah produk</label><div class="pick"><input id="prodQ" placeholder="Ketik nama produk atau SKU…" autocomplete="off"><div class="list hidden" id="prodList"></div></div>' +
     '<div class="total"><span>Total</span><span id="ftotal"></span></div></div>' +
-    '<div class="row"><button class="btn sec" id="fCancel">Batal</button><button class="btn pri" id="fSave">' + (F.id ? 'Simpan perubahan' : 'Kirim order') + '</button></div>';
+    '<div class="row"><button class="btn sec" id="fCancel">Batal</button><button class="btn pri" id="fSave">' + (F.id ? 'Simpan perubahan' : 'Periksa order') + '</button></div>';
 
   if (!F.id) $('ctype').querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.v === F.custType); b.onclick = () => { readForm(); F.custType = b.dataset.v; drawForm(); }; });
   if ($('gpsBtn')) $('gpsBtn').onclick = () => {
@@ -704,15 +705,55 @@ async function saveForm() {
   if (!p.lines.length) return msg('Tambahkan minimal 1 produk.', 'err');
   const bad = p.lines.find(l => !(l.qty > 0) || (F.type !== 'Sample' && !(l.price > 0)));
   if (bad) return msg('Lengkapi qty dan harga untuk semua produk.', 'err');
+  if (F.id) return sendForm(p);
+  reviewForm(p);
+}
+
+/* New orders are shown once more before they are sent. What is shown here (p) is exactly what is sent. */
+function reviewForm(p) {
+  const isNew = p.custType === 'New', nc = p.newCustomer;
+  const c = REFS.customers.find(x => x[0] === p.custId), o = REFS.outlets.find(x => x[0] === p.outlet);
+  const sample = p.type === 'Sample', warn = t => '<div class="hint" style="color:var(--warn);font-weight:600">' + t + '</div>';
+  const day = new Date(p.delivery + 'T00:00:00+07:00').toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jakarta' });
+  let tot = 0;
+  const rows = p.lines.map((l, i) => {
+    const f = F.lines[i], t = sample ? 0 : Math.round(l.qty * l.price * 100) / 100; tot += t;
+    return '<tr><td>' + esc(f.name) + '<div class="hint">' + esc(l.sku) + '</div></td>' +
+      '<td class="r"><b>' + num(l.qty) + ' ' + esc(l.unit) + '</b>' + (l.unit === 'Pack' && f.pack ? '<div class="hint">≈' + num(l.qty * f.pack) + ' kg</div>' : '') + '</td>' +
+      '<td class="r">' + num(l.price) + (!sample && l.last && l.price < l.last ? warn('terakhir ' + num(l.last)) : '') + '</td><td class="r">' + num(t) + '</td></tr>';
+  }).join('');
+  openSheet('<div class="hd"><b>Periksa order</b><span class="pill Pending">Belum terkirim</span></div>' +
+    '<div class="card"><div class="kv">' +
+    '<span>Pelanggan</span><span><b>' + esc(isNew ? nc.business : c ? c[1] : F.custName) + '</b>' + (isNew ? ' <span class="pill Pending">Baru</span>' : '') + '</span>' +
+    (isNew ? '<span>PIC</span><span>' + esc([nc.pic, nc.phone].filter(Boolean).join(' · ') || '-') + '</span>' : '') +
+    '<span>Outlet</span><span>' + esc(isNew ? (nc.outletName || nc.business) : o ? o[2] : p.newOutlet) + (!isNew && !o ? ' (baru)' : '') + '</span>' +
+    '<span>Alamat</span><span>' + esc(p.address) + '</span>' +
+    '<span>Kirim</span><span><b>' + day + '</b>' + (p.delivery < todayYmd() ? warn('Tanggal ini sudah lewat') : '') + '</span>' +
+    '<span>Gudang</span><span><b>' + esc(p.wh) + '</b></span>' +
+    '<span>Bayar</span><span>' + esc(p.pay) + (p.pay === 'Credit' && p.top != null ? ' · ' + p.top + ' hari' : '') + '</span>' +
+    '<span>Jenis order</span><span>' + esc(p.type) + '</span>' +
+    ((p.notes || '').trim() ? '<span>Catatan</span><span>' + esc(p.notes) + '</span>' : '') +
+    '</div></div><div class="card"><table class="lines"><tr><th>Produk</th><th class="r">Qty</th><th class="r">Harga</th><th class="r">Total</th></tr>' + rows +
+    '</table><div class="total"><span>Total</span><span>' + rp(tot) + '</span></div></div>' +
+    '<div class="acts" style="position:sticky;bottom:0;background:var(--bg);padding:8px 0;margin-top:4px;flex-wrap:nowrap"><button class="btn sec" id="rvBack">Ubah lagi</button><button class="btn pri" id="rvSend">Kirim order</button></div>');
+  $('rvBack').onclick = closeSheet;
+  $('rvSend').onclick = () => {
+    $('rvSend').disabled = true;   // one tap, one order
+    p.location = p.location || F.location || '';
+    sendForm(p).then(() => { if ($('rvSend')) $('rvSend').disabled = false; });
+  };
+}
+
+async function sendForm(p) {
   try {
     busy(true, F.id ? 'Menyimpan…' : 'Mengirim order…');
     if (p.custType === 'New' && !F.newCustomer.locked) p.newCustomer.photo = F.photoData || ($('nc_photo') && $('nc_photo').files[0] ? await photoData($('nc_photo').files[0]) : '');
     const r = await run('saveOrder', AUTH, p);
     store('order_wh', F.wh);
     msg((F.id ? 'Perubahan tersimpan: ' : 'Order terkirim: ') + esc(r.id), 'ok');
-    clearDraft(); F = null; TAB = ME.role === 'Sales' ? 'mine' : 'all';
+    closeSheet(); clearDraft(); F = null; TAB = ME.role === 'Sales' ? 'mine' : 'all';
     await load(true);
-  } catch (e) { msg(errText(e), 'err'); authFailed(e); }
+  } catch (e) { msg(errText(e), 'err'); if (/Sesi tidak valid|Belum login|sudah tidak aktif/.test(String(e && e.message))) closeSheet(); authFailed(e); }
   finally { busy(false); }
 }
 
