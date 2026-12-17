@@ -1072,6 +1072,10 @@ function perfTest() {
     out.push(sh.getName() + ': ' + v.length + 'x' + (v[0] || []).length + ' (max ' + sh.getMaxRows() + 'x' + sh.getMaxColumns() + '), formulas ' + f + ', ' + (Date.now() - a) + ' ms');
   });
   const a = Date.now(); listOrders_noAuth_(); out.push('listOrders core: ' + (Date.now() - a) + ' ms');
+  // write + read back, which is what every action does (same value rewritten, nothing changes)
+  const b = Date.now(); const ot = table_('Orders'); const last = ot.rows[ot.rows.length - 1];
+  setCells_(ot, last._row, { Notes: last.Notes }); SpreadsheetApp.flush(); table_('Order_Lines');
+  out.push('write + reread: ' + (Date.now() - b) + ' ms');
   out.push('TOTAL ' + (Date.now() - t0) + ' ms');
   Logger.log(out.join('\n'));
 }
