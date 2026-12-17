@@ -1034,3 +1034,22 @@ function addOpsUsers() {
   Logger.log('Users head: ' + head.join(' | ') + '\nRef warehouse user: ' + JSON.stringify(ref) + '\n' + out.join('\n'));
   return out;
 }
+
+/** Editor helper: time each sheet read, to find what makes the app slow. */
+function perfTest() {
+  const out = [];
+  const t0 = Date.now();
+  const ss = ss_();
+  ss.getSheets().forEach(sh => {
+    const a = Date.now();
+    const r = sh.getDataRange();
+    const v = r.getValues();
+    let f = 0;
+    try { f = r.getFormulas().reduce((s, row) => s + row.filter(x => x).length, 0); } catch (e) {}
+    out.push(sh.getName() + ': ' + v.length + 'x' + (v[0] || []).length + ' (max ' + sh.getMaxRows() + 'x' + sh.getMaxColumns() + '), formulas ' + f + ', ' + (Date.now() - a) + ' ms');
+  });
+  const a = Date.now(); listOrders_noAuth_(); out.push('listOrders core: ' + (Date.now() - a) + ' ms');
+  out.push('TOTAL ' + (Date.now() - t0) + ' ms');
+  Logger.log(out.join('\n'));
+}
+function listOrders_noAuth_() { table_('Orders'); table_('Order_Lines'); newCustomersOut_(); users_(); }
