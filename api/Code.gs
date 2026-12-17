@@ -42,13 +42,19 @@ function ymd_(d) { return Utilities.formatDate(d, TZ, 'yyyy-MM-dd'); }
 /* The sheet's own time zone may differ from Jakarta (AppSheet writes Jakarta wall-clock times).
    Dates are written/read as Jakarta wall-clock so both apps and the sync script agree. */
 const WALL_ = "yyyy-MM-dd'T'HH:mm:ss";
+/* Looked up once per request. (It used to hit the cache and Utilities for every date cell, which made
+   reading orders take ~30 s and grew with every new order.) */
+let STZ_ = null;
 function sheetTz_() {
+  if (STZ_) return STZ_;
   const c = CacheService.getScriptCache(); let z = c.get('stz');
   if (!z) { z = ss_().getSpreadsheetTimeZone() || 'GMT'; c.put('stz', z, 21600); }   // this sheet has no zone set → behaves as GMT
-  return z;
+  return (STZ_ = z);
 }
-function toSheet_(d) { const z = sheetTz_(); return z === TZ ? d : Utilities.parseDate(Utilities.formatDate(d, TZ, WALL_), z, WALL_); }
-function fromSheet_(d) { const z = sheetTz_(); return z === TZ ? d : Utilities.parseDate(Utilities.formatDate(d, z, WALL_), TZ, WALL_); }
+const JKT_MS_ = 7 * 3600e3;   // Jakarta is UTC+7 all year (no daylight saving)
+function isUtc_(z) { return /^(GMT|UTC|Etc\/GMT|Etc\/UTC)$/.test(z); }
+function toSheet_(d) { const z = sheetTz_(); if (z === TZ) return d; if (isUtc_(z)) return new Date(d.getTime() + JKT_MS_); return Utilities.parseDate(Utilities.formatDate(d, TZ, WALL_), z, WALL_); }
+function fromSheet_(d) { const z = sheetTz_(); if (z === TZ) return d; if (isUtc_(z)) return new Date(d.getTime() - JKT_MS_); return Utilities.parseDate(Utilities.formatDate(d, z, WALL_), TZ, WALL_); }
 function hex_(n) { let s = ''; while (s.length < n) s += Utilities.getUuid().replace(/-/g, ''); return s.slice(0, n); }
 function num_(v) { if (v === '' || v === null || v === undefined) return null; const n = Number(v); return isNaN(n) ? null : n; }
 function str_(v) { return v === null || v === undefined ? '' : String(v).trim(); }
