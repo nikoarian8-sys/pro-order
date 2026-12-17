@@ -414,9 +414,14 @@ async function orderAction(o, a) {
   const label = { confirm: 'Konfirmasi', approve: 'Approve', deliver: 'Tandai terkirim', entered: 'Tandai sudah input', unenter: 'Batal tandai', cancel: 'Batalkan', reopen: 'Buka lagi' }[a];
   try {
     busy(true, label + '…');
-    await run('setStatus', AUTH, o.id, a, reason);
+    const r = await run('setStatus', AUTH, o.id, a, reason);
+    // Update the list right away; fresh data loads quietly in the background.
+    const st = { confirm: 'Confirmed', approve: 'Approved', deliver: 'Delivered', cancel: 'Cancelled', reopen: 'Submitted' }[a];
+    if (r && r.order) Object.assign(o, r.order); else if (st) o.status = (r && r.status) || st;
+    if (a === 'entered') o.entered = true; if (a === 'unenter') o.entered = false;
     closeSheet(); msg(label + ' berhasil: ' + esc(o.cust), 'ok');
-    await load(true);
+    renderTabs(); render();
+    bgLoad();
   } catch (e) { msg(errText(e), 'err'); authFailed(e); }
   finally { busy(false); }
 }
@@ -752,7 +757,8 @@ async function sendForm(p) {
     store('order_wh', F.wh);
     msg((F.id ? 'Perubahan tersimpan: ' : 'Order terkirim: ') + esc(r.id), 'ok');
     closeSheet(); clearDraft(); F = null; TAB = ME.role === 'Sales' ? 'mine' : 'all';
-    await load(true);
+    if (r.order) { const i = DATA.orders.findIndex(x => x.id === r.order.id); if (i >= 0) DATA.orders[i] = r.order; else DATA.orders.unshift(r.order); render(); }
+    bgLoad();
   } catch (e) { msg(errText(e), 'err'); if (/Sesi tidak valid|Belum login|sudah tidak aktif/.test(String(e && e.message))) closeSheet(); authFailed(e); }
   finally { busy(false); }
 }
@@ -838,6 +844,8 @@ function renderPlan() {
 }
 
 /* ---------- loading ---------- */
+// Background refresh after an action: the user can keep working while it loads.
+function bgLoad() { busy(false); load(true).catch(() => {}); }
 async function load(force) {
   if (!force && Date.now() - lastLoad < 20000) return;
   lastLoad = Date.now();

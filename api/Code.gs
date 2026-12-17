@@ -74,11 +74,32 @@ function appendObj_(t, obj) {
   t.sh.appendRow(row);
 }
 
+/* Write several cells of one row in a single call (one call per cell was slow). The cells in between
+   are rewritten with the values just read, which is safe because writes happen inside the script lock. */
 function setCells_(t, rowNum, obj) {
-  Object.keys(obj).forEach(k => {
-    const c = t.head.indexOf(k);
-    if (c >= 0) t.sh.getRange(rowNum, c + 1).setValue(obj[k] instanceof Date ? toSheet_(obj[k]) : obj[k]);
-  });
+  const cols = Object.keys(obj).map(k => t.head.indexOf(k)).filter(c => c >= 0);
+  if (!cols.length) return;
+  const row = t.rows.find(r => r._row === rowNum);
+  const lo = Math.min.apply(null, cols), hi = Math.max.apply(null, cols);
+  if (!row || lo === hi) {
+    cols.forEach(c => { const v = obj[t.head[c]]; t.sh.getRange(rowNum, c + 1).setValue(v instanceof Date ? toSheet_(v) : v); });
+  } else {
+    const vals = [];
+    for (let c = lo; c <= hi; c++) {
+      const h = t.head[c];
+      const v = h in obj ? obj[h] : row[h];
+      vals.push(v instanceof Date ? toSheet_(v) : (v === undefined || v === null ? '' : v));
+    }
+    t.sh.getRange(rowNum, lo + 1, 1, hi - lo + 1).setValues([vals]);
+  }
+  if (row) Object.assign(row, obj);
+}
+
+/* Append many rows in one call. */
+function appendRows_(t, objs) {
+  if (!objs.length) return;
+  const rows = objs.map(obj => t.head.map(h => (h in obj ? (obj[h] instanceof Date ? toSheet_(obj[h]) : obj[h]) : '')));
+  t.sh.getRange(t.sh.getLastRow() + 1, 1, rows.length, t.head.length).setValues(rows);
 }
 
 /* Notifications raised inside a lock are queued and sent after the lock is released,
@@ -365,6 +386,7 @@ function saveOrder(auth, p) {
     const existing = lt.rows.filter(l => str_(l['Order ID']) === id);
     const keep = {};
     let total = 0;
+    const adds = [];
     p.lines.forEach(l => {
       const calc = lineCalc_(l, prods[l.sku], p.type);
       // keep tally when editing an existing line
@@ -376,8 +398,9 @@ function saveOrder(auth, p) {
       const vals = Object.assign({ SKU: l.sku, 'Product Name': prods[l.sku].name, 'Last Price': num_(l.last) === null ? '' : num_(l.last),
         'Price Note': str_(l.note) }, calc);
       if (old) { setCells_(lt, old._row, vals); keep[l.id] = true; }
-      else appendObj_(lt, Object.assign({ 'Line ID': hex_(8), 'Order ID': id }, vals));
+      else adds.push(Object.assign({ 'Line ID': hex_(8), 'Order ID': id }, vals));
     });
+    appendRows_(lt, adds);
     existing.filter(l => !keep[str_(l['Line ID'])]).sort((a, b) => b._row - a._row).forEach(l => lt.sh.deleteRow(l._row));
 
     const vals = {
@@ -1053,3 +1076,23 @@ function perfTest() {
   Logger.log(out.join('\n'));
 }
 function listOrders_noAuth_() { table_('Orders'); table_('Order_Lines'); newCustomersOut_(); users_(); }
+
+
+/* The Export_Input_Sales tab holds one big formula that looks up every order line against every order.
+   Google Sheets recalculates it after every save, and it gets slower with each new order. Export is off
+   (orders are entered manually), so the formula is parked here and can be put back with restoreExportFormula(). */
+function parkExportFormula() {
+  const sh = sh_('Export_Input_Sales');
+  const f = sh.getRange('A2').getFormula();
+  if (!f) { Logger.log('Already parked.'); return; }
+  PropertiesService.getScriptProperties().setProperty('EXPORT_FORMULA', f);
+  sh.getRange('A2').clearContent();
+  sh.getRange('A1').setNote('Formula parked on ' + new Date() + ' to keep PRO Order fast. Run restoreExportFormula() in PRO Order API to bring it back.');
+  Logger.log('Parked (' + f.length + ' chars).');
+}
+function restoreExportFormula() {
+  const f = PropertiesService.getScriptProperties().getProperty('EXPORT_FORMULA');
+  if (!f) throw new Error('Nothing parked.');
+  sh_('Export_Input_Sales').getRange('A2').setFormula(f);
+  Logger.log('Restored.');
+}
