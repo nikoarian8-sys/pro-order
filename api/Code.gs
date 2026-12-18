@@ -312,7 +312,7 @@ function listOrders(auth, days) {
       (open.indexOf(str_(o.Status)) >= 0 || !(o['Order Date'] instanceof Date) || o['Order Date'] >= since ||
        (str_(o.Status) === 'Delivered' && str_(o['Exported To Input Sales']) !== 'Yes')))
     .map(o => orderOut_(o, byOrder[str_(o['Order ID'])]));
-  return { me: u, orders: out, newCustomers: isAdmin_(u) ? newCustomersOut_() : [], users: users_().map(x => ({ email: x.email, name: x.name, role: x.role })), serverTime: now_().toISOString() };
+  return { me: u, orders: out, newCustomers: isAdmin_(u) ? newCustomersOut_() : newCustomersOut_().filter(c => c.by === u.email), users: users_().map(x => ({ email: x.email, name: x.name, role: x.role })), serverTime: now_().toISOString() };
 }
 
 function boot(auth) {
@@ -374,6 +374,7 @@ function saveOrder(auth, p) {
       if (!str_(nc.business)) throw new Error('Nama usaha pelanggan baru wajib diisi.');
       custName = str_(nc.business);
       if (!newReq) newReq = createNewCustomer_(u, nc);
+      else updateReturnedCustomer_(u, newReq, nc, p.address);
     } else {
       const c = refs.customers.find(x => x[0] === p.custId);
       if (!c) throw new Error('Pilih pelanggan dari daftar.');
@@ -545,6 +546,28 @@ function createNewCustomer_(u, nc) {
   return id;
 }
 
+/** A request sent back to the rep: save the completed data and put it back in the admin's queue. */
+function updateReturnedCustomer_(u, id, nc, address) {
+  const t = table_('New_Customers');
+  const r = t.rows.find(x => str_(x['Request ID']) === id);
+  if (!r || str_(r.Status) !== 'Returned') return;
+  const set = {
+    'Business Name': str_(nc.business), 'PIC Name': str_(nc.pic), 'PIC Phone': str_(nc.phone), Category: str_(nc.category),
+    'Outlet Name': str_(nc.outletName) || str_(nc.business), 'Delivery Address': str_(nc.address || address),
+    'Requested Payment': str_(nc.payment) || str_(r['Requested Payment']), NPWP: str_(nc.npwp), NIB: str_(nc.nib), Status: 'Pending',
+    'Admin Note': 'Dilengkapi sales (' + Utilities.formatDate(now_(), TZ, 'dd MMM HH:mm') + ') — sebelumnya: ' + str_(r['Admin Note']),
+  };
+  const pin = cleanPin_(nc.mapPin); if (pin) set['Map Pin'] = pin;
+  if (nc.photo && /^data:image\//.test(nc.photo)) {
+    try {
+      const m = nc.photo.match(/^data:(image\/\w+);base64,(.*)$/);
+      set['Storefront Photo'] = photoFolder_().createFile(Utilities.newBlob(Utilities.base64Decode(m[2]), m[1], id + '.jpg')).getUrl();
+    } catch (e) {}
+  }
+  setCells_(t, r._row, set);
+  notifyRoles_(['Sales Admin'], null, 'Pelanggan baru sudah dilengkapi', str_(nc.business) + ' — dari ' + u.name, 'customers');
+}
+
 /** "lat, lng" from coordinates or a Google / Apple Maps link (short links are followed); '' for 0,0 / junk. */
 function cleanPin_(v) {
   v = str_(v);
@@ -667,13 +690,23 @@ function decideCustomer(auth, id, action, note) {
       const old = str_(r['Admin Note']);
       setCells_(t, r._row, { Status: 'Approved', 'Admin Note': (old ? old + ' | ' : '') + 'Approved by ' + u.email + ' ' +
         Utilities.formatDate(now_(), TZ, 'dd MMM yyyy HH:mm') });
+    } else if (action === 'return') {
+      // Send back to the sales rep to complete the data. The order stays open (back to Submitted) until it is resubmitted.
+      if (!isAdmin_(u) || ['Pending', 'Confirmed'].indexOf(st) < 0) throw new Error('Tidak bisa dikembalikan.');
+      if (!str_(note)) throw new Error('Tulis data apa yang perlu dilengkapi.');
+      setCells_(t, r._row, { Status: 'Returned', 'Admin Note': str_(note), 'Reviewed By': u.email, 'Reviewed At': now_() });
+      const ot = table_('Orders');
+      ot.rows.filter(o => str_(o['New Customer Request ID']) === id && ['Confirmed', 'Approved'].indexOf(str_(o.Status)) >= 0)
+        .forEach(o => setCells_(ot, o._row, { Status: 'Submitted', 'Confirmed By': '', 'Confirmed At': '', 'Approved By': '', 'Approved At': '', 'Last Edited At': now_() }));
+      notifyEmails_([low_(r['Requested By'])], 'Data pelanggan perlu dilengkapi', str_(r['Business Name']) + ': ' + str_(note), 'mine');
     } else if (action === 'reject') {
-      if (!isAdmin_(u) || ['Pending', 'Confirmed'].indexOf(st) < 0) throw new Error('Tidak bisa tolak.');
+      if (!isAdmin_(u) || ['Pending', 'Confirmed', 'Returned'].indexOf(st) < 0) throw new Error('Tidak bisa tolak.');
       if (!str_(note)) throw new Error('Isi alasan penolakan.');
       setCells_(t, r._row, { Status: 'Rejected', 'Admin Note': str_(note), 'Reviewed By': u.email, 'Reviewed At': now_() });
       const ot = table_('Orders');
       ot.rows.filter(o => str_(o['New Customer Request ID']) === id && ['Submitted', 'Confirmed', 'Approved'].indexOf(str_(o.Status)) >= 0)
         .forEach(o => setCells_(ot, o._row, { Status: 'Cancelled', 'Status Reason': 'Pelanggan baru ditolak: ' + str_(note), 'Last Edited At': now_() }));
+      notifyEmails_([low_(r['Requested By'])], 'Pelanggan baru ditolak', str_(r['Business Name']) + ': ' + str_(note), 'mine');
     } else throw new Error('Aksi tidak dikenal.');
     return { id: id };
   });

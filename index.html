@@ -109,7 +109,7 @@
   .pill { display:inline-block; font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px; background:#f3f4f6; color:#374151; margin-left:4px; vertical-align:middle; }
   .pill.Submitted { background:#fef3c7; color:#92400e; } .pill.Confirmed { background:#dbeafe; color:#1e40af; } .pill.Approved { background:#ede9fe; color:#5b21b6; }
   .pill.Delivered { background:#dcfce7; color:#166534; } .pill.Cancelled { background:#f3f4f6; color:#6b7280; } .pill.done { background:#dcfce7; color:#166534; }
-  .pill.Pending { background:#fef3c7; color:#92400e; } .pill.Rejected { background:#fee2e2; color:#991b1b; }
+  .pill.Pending { background:#fef3c7; color:#92400e; } .pill.Rejected { background:#fee2e2; color:#991b1b; } .pill.Returned { background:#ffedd5; color:#9a3412; }
   .empty { text-align:center; color:var(--muted); padding:30px 10px; }
   .msg { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(16px + env(safe-area-inset-bottom)); max-width:92%; width:600px; padding:12px 14px; border-radius:12px; font-size:14px; z-index:60; box-shadow:0 4px 18px rgba(0,0,0,.18); }
   .msg.ok { background:#dcfce7; color:#14532d; } .msg.err { background:#fee2e2; color:#7f1d1d; } .msg.warn { background:#fef3c7; color:#78350f; }
@@ -317,7 +317,7 @@ function drawList(pre, st) {
     '<div class="l2">' + esc(o.id) + ' · ' + esc(o.rep) + ' · ' + esc(o.wh) + '</div>' +
     '<div class="l2">Kirim <b style="color:' + (o.delivery && o.delivery < today && ['Submitted', 'Confirmed', 'Approved'].includes(o.status) ? 'var(--err)' : 'inherit') + '">' + fmtD(o.delivery) + '</b>' +
     ' · order ' + fmtDT(o.date) + ' <span class="pill ' + o.status + '">' + STATUS_ID[o.status] + '</span>' +
-    (o.entered ? ' <span class="pill done">Sudah input</span>' : '') + (o.custType === 'New' ? ' <span class="pill Pending">Pelanggan baru</span>' : '') + '</div></div>'
+    (o.entered ? ' <span class="pill done">Sudah input</span>' : '') + (o.custType === 'New' ? ((DATA.newCustomers.find(c => c.id === o.newReq) || {}).status === 'Returned' ? ' <span class="pill Rejected">Data perlu dilengkapi</span>' : ' <span class="pill Pending">Pelanggan baru</span>') : '') + '</div></div>'
   ).join('') : '<div class="empty">Tidak ada order' + (q ? ' yang cocok dengan "' + esc(st.q) + '"' : '') + '.</div>';
   $('list').querySelectorAll('.ord').forEach(d => d.onclick = () => openOrder(d.dataset.id));
 }
@@ -358,12 +358,14 @@ function openOrder(id) {
   const ncOk = !nc || nc.status === 'Approved', ncSeen = !nc || ['Confirmed', 'Approved'].includes(nc.status);
   if (o.status === 'Submitted' && isAdmin() && ncSeen) A.push(['confirm', 'Konfirmasi', 'pri']);
   if (o.status === 'Confirmed' && isMgr() && ncOk) A.push(['approve', 'Approve', 'pri']);
-  const ncBlock = nc && ((o.status === 'Submitted' && isAdmin() && !ncSeen) || (o.status === 'Confirmed' && isMgr() && !ncOk));
+  const ncBlock = nc && nc.status !== 'Returned' && ((o.status === 'Submitted' && isAdmin() && !ncSeen) || (o.status === 'Confirmed' && isMgr() && !ncOk));
   if (o.status === 'Approved' && isWh()) A.push(['deliver', 'Tandai Terkirim', 'ok']);
   if (['Approved', 'Delivered'].includes(o.status) && isAdmin()) A.push(o.entered ? ['unenter', 'Batal tandai input', 'sec'] : ['entered', 'Tandai Sudah Input', 'ok']);
   if ((o.status === 'Submitted' && (own || isAdmin())) || (o.status === 'Confirmed' && isAdmin()) || (o.status === 'Approved' && isMgr())) A.push(['edit', 'Ubah', 'sec']);
   if ((o.status === 'Submitted' && own) || (['Submitted', 'Confirmed', 'Approved'].includes(o.status) && isAdmin()) || (o.status === 'Delivered' && isMgr())) A.push(['cancel', 'Batalkan', 'warn']);
   if (o.status === 'Cancelled' && isMgr()) A.push(['reopen', 'Buka lagi', 'sec']);
+  if (nc && nc.status === 'Returned') h += '<div class="pushrow" style="margin-top:12px"><span class="txt">⚠️ Data pelanggan baru <b>' + esc(nc.business) + '</b> dikembalikan ke sales: ' + esc(nc.note || '') +
+    (o.repEmail === ME.email ? '<br>Tekan <b>Ubah</b> untuk melengkapi dan kirim ulang.' : '<br>Menunggu sales melengkapi.') + '</span></div>';
   if (ncBlock) h += '<div class="pushrow" style="margin-top:12px"><span class="txt">⚠️ Pelanggan baru <b>' + esc(nc.business) + '</b> harus ' +
     (nc.status === 'Pending' ? 'dicek admin' : 'di-approve manager') + ' dulu sebelum order ini bisa ' + (o.status === 'Submitted' ? 'dikonfirmasi' : 'di-approve') + '.</span>' +
     '<button class="btn pri" id="goNc">Buka</button></div>';
@@ -433,7 +435,7 @@ function renderForm(edit) {
   F = edit ? {
     id: edit.id, custType: edit.custType === 'New' ? 'New' : 'Existing', custId: edit.custId, custName: edit.cust, outlet: edit.outlet, newOutlet: edit.newOutlet,
     address: edit.address, delivery: edit.delivery, type: edit.type || 'Regular', pay: edit.pay || 'COD', top: edit.top, wh: edit.wh, notes: edit.notes,
-    newCustomer: edit.newReq ? Object.assign({ locked: true }, DATA.newCustomers.find(c => c.id === edit.newReq) || {}) : {},
+    newCustomer: edit.newReq ? (r => Object.assign({ locked: r.status !== 'Returned' }, r))(DATA.newCustomers.find(c => c.id === edit.newReq) || { status: '' }) : {},
     lines: edit.lines.map(l => ({ id: l.id, sku: l.sku, name: l.name, unit: l.unit, qty: l.qty, price: l.price, last: l.last, note: l.note, pack: l.pack })),
   } : { custType: 'Existing', custId: '', custName: '', outlet: '', newOutlet: '', address: '', delivery: todayYmd(1), type: 'Regular', pay: 'COD', top: null,
         wh: lastWh, notes: '', newCustomer: {}, lines: [] };
@@ -465,6 +467,7 @@ function drawForm() {
         (F.outlet === '__new' ? '<label>Nama outlet baru</label><input id="newOutlet" value="' + esc(F.newOutlet) + '">' : '') : '')
     ) : (
       nc.locked ? '<div class="hint">Pelanggan baru: <b>' + esc(nc.business) + '</b> (' + esc(nc.status) + ')</div>' :
+      (nc.status === 'Returned' ? '<div class="pushrow" style="margin-top:8px"><span class="txt">⚠️ <b>Dikembalikan admin:</b> ' + esc(nc.note || '') + '<br>Lengkapi data di bawah lalu simpan — otomatis dikirim ulang ke admin.</span></div>' : '') +
       '<label>Nama usaha</label><input id="nc_business" value="' + esc(nc.business || '') + '">' +
       '<div class="grid2"><div><label>Nama PIC</label><input id="nc_pic" value="' + esc(nc.pic || '') + '"></div>' +
       '<div><label>No. HP PIC</label><input id="nc_phone" inputmode="tel" value="' + esc(nc.phone || '') + '"></div></div>' +
@@ -766,8 +769,8 @@ async function sendForm(p) {
 /* ---------- new customers ---------- */
 function renderCustomers() {
   const st = UI.customers = UI.customers || { status: isMgr() && ME.role !== 'Owner' ? 'Confirmed' : 'Pending', q: '' };
-  const S = ['Pending', 'Confirmed', 'Approved', 'Rejected', 'Semua'];
-  const L = { Pending: 'Perlu dicek admin', Confirmed: 'Perlu approval manager', Approved: 'Disetujui', Rejected: 'Ditolak', Semua: 'Semua' };
+  const S = ['Pending', 'Confirmed', 'Returned', 'Approved', 'Rejected', 'Semua'];
+  const L = { Pending: 'Perlu dicek admin', Confirmed: 'Perlu approval manager', Returned: 'Dikembalikan ke sales', Approved: 'Disetujui', Rejected: 'Ditolak', Semua: 'Semua' };
   const q = st.q.toLowerCase();
   const list = DATA.newCustomers.filter(c => st.status === 'Semua' || c.status === st.status)
     .filter(c => !q || (c.business + ' ' + c.pic + ' ' + c.id).toLowerCase().includes(q)).sort((a, b) => (b.at || '').localeCompare(a.at || ''));
@@ -779,7 +782,8 @@ function renderCustomers() {
       if (c.status === 'Pending' && isAdmin()) A.push(['confirm', 'Konfirmasi', 'pri']);
       if (c.status === 'Confirmed' && isMgr()) A.push(['approve', 'Approve', 'pri']);
       if (['Pending', 'Confirmed'].includes(c.status) && isAdmin()) A.push(['pin', validPin(c.mapPin) || /^https?:/.test(c.mapPin) ? '📍 Ubah lokasi' : '📍 Tentukan lokasi', 'sec']);
-      if (['Pending', 'Confirmed'].includes(c.status) && isAdmin()) A.push(['reject', 'Tolak', 'warn']);
+      if (['Pending', 'Confirmed'].includes(c.status) && isAdmin()) A.push(['return', '↩ Kembalikan ke sales', 'sec']);
+      if (['Pending', 'Confirmed', 'Returned'].includes(c.status) && isAdmin()) A.push(['reject', 'Tolak', 'warn']);
       return '<div class="card"><div class="l1" style="display:flex;justify-content:space-between"><b>' + esc(c.business) + '</b><span class="pill ' + c.status + '">' + esc(c.status) + '</span></div>' +
         '<div class="kv" style="margin-top:6px"><span>PIC</span><span>' + esc(c.pic || '-') + (c.phone ? ' · <a href="https://wa.me/' + esc(c.phone.replace(/\D/g, '').replace(/^0/, '62')) + '" target="_blank">' + esc(c.phone) + '</a>' : '') + '</span>' +
         '<span>Kategori</span><span>' + esc(c.category || '-') + ' · ' + esc(c.payment || '-') + '</span>' +
@@ -807,7 +811,8 @@ function renderCustomers() {
   $('view').querySelectorAll('[data-c]').forEach(b => b.onclick = async () => {
     if (b.dataset.a === 'pin') return pinSheet(DATA.newCustomers.find(c => c.id === b.dataset.c));
     let note = '';
-    if (b.dataset.a === 'reject') { note = prompt('Alasan penolakan:'); if (!note) return; }
+    if (b.dataset.a === 'reject') { note = prompt('Alasan penolakan (order akan dibatalkan):'); if (!note) return; }
+    if (b.dataset.a === 'return') { note = prompt('Data apa yang perlu dilengkapi sales? (mis. foto toko, titik lokasi, NPWP)'); if (!note) return; }
     try { busy(true, 'Menyimpan…'); await run('decideCustomer', AUTH, b.dataset.c, b.dataset.a, note); msg('Tersimpan.', 'ok'); await load(true); }
     catch (e) { msg(errText(e), 'err'); authFailed(e); } finally { busy(false); }
   });
