@@ -358,7 +358,7 @@ function openOrder(id) {
   const ncOk = !nc || nc.status === 'Approved', ncSeen = !nc || ['Confirmed', 'Approved'].includes(nc.status);
   if (o.status === 'Submitted' && isAdmin() && ncSeen) A.push(['confirm', 'Konfirmasi', 'pri']);
   if (o.status === 'Confirmed' && isMgr() && ncOk) A.push(['approve', 'Approve', 'pri']);
-  const ncBlock = nc && nc.status !== 'Returned' && ((o.status === 'Submitted' && isAdmin() && !ncSeen) || (o.status === 'Confirmed' && isMgr() && !ncOk));
+  const ncBlock = nc && !['Returned', 'Rejected'].includes(nc.status) && ((o.status === 'Submitted' && isAdmin() && !ncSeen) || (o.status === 'Confirmed' && isMgr() && !ncOk));
   if (o.status === 'Approved' && isWh()) A.push(['deliver', 'Tandai Terkirim', 'ok']);
   if (['Approved', 'Delivered'].includes(o.status) && isAdmin()) A.push(o.entered ? ['unenter', 'Batal tandai input', 'sec'] : ['entered', 'Tandai Sudah Input', 'ok']);
   if ((o.status === 'Submitted' && (own || isAdmin())) || (o.status === 'Confirmed' && isAdmin()) || (o.status === 'Approved' && isMgr())) A.push(['edit', 'Ubah', 'sec']);
@@ -366,12 +366,22 @@ function openOrder(id) {
   if (o.status === 'Cancelled' && isMgr()) A.push(['reopen', 'Buka lagi', 'sec']);
   if (nc && nc.status === 'Returned') h += '<div class="pushrow" style="margin-top:12px"><span class="txt">⚠️ Data pelanggan baru <b>' + esc(nc.business) + '</b> dikembalikan ke sales: ' + esc(nc.note || '') +
     (o.repEmail === ME.email ? '<br>Tekan <b>Ubah</b> untuk melengkapi dan kirim ulang.' : '<br>Menunggu sales melengkapi.') + '</span></div>';
+  const ncRej = nc && nc.status === 'Rejected' && ['Submitted', 'Confirmed', 'Approved'].includes(o.status);
+  if (ncRej) h += '<div class="pushrow" style="margin-top:12px"><span class="txt">⚠️ Pelanggan baru <b>' + esc(nc.business) + '</b> sudah <b>ditolak</b>' + (nc.note ? ' (' + esc(nc.note) + ')' : '') + '.' +
+    (isAdmin() ? '<br>Kembalikan ke sales untuk dilengkapi, atau batalkan order ini.' : '<br>Order ini tidak bisa diproses.') + '</span>' +
+    (isAdmin() ? '<button class="btn pri" id="ncRet">↩ Kembalikan</button>' : '') + '</div>';
   if (ncBlock) h += '<div class="pushrow" style="margin-top:12px"><span class="txt">⚠️ Pelanggan baru <b>' + esc(nc.business) + '</b> harus ' +
     (nc.status === 'Pending' ? 'dicek admin' : 'di-approve manager') + ' dulu sebelum order ini bisa ' + (o.status === 'Submitted' ? 'dikonfirmasi' : 'di-approve') + '.</span>' +
     '<button class="btn pri" id="goNc">Buka</button></div>';
   if (A.length) h += '<div class="acts">' + A.map(a => '<button class="btn ' + a[2] + '" data-a="' + a[0] + '">' + a[1] + '</button>').join('') + '</div>';
   openSheet(h);
   $('xBtn').onclick = closeSheet;
+  if ($('ncRet')) $('ncRet').onclick = async () => {
+    const note = prompt('Data apa yang perlu dilengkapi sales? (mis. nama & no. HP PIC)'); if (!note) return;
+    try { busy(true, 'Menyimpan…'); await run('decideCustomer', AUTH, nc.id, 'return', note); nc.status = 'Returned'; nc.note = note;
+      closeSheet(); msg('Dikembalikan ke ' + esc(nameOf(nc.by)) + ' untuk dilengkapi.', 'ok'); render(); bgLoad(); }
+    catch (e) { msg(errText(e), 'err'); } finally { busy(false); }
+  };
   if ($('goNc')) $('goNc').onclick = () => { closeSheet(); TAB = 'customers'; UI.customers = { status: nc.status, q: nc.business }; render(); };
   $('sheetIn').querySelectorAll('[data-a]').forEach(b => b.onclick = () => orderAction(o, b.dataset.a));
   $('sheetIn').querySelectorAll('.tally').forEach(inp => inp.onchange = () => saveTallyInp(o, inp));
@@ -782,7 +792,7 @@ function renderCustomers() {
       if (c.status === 'Pending' && isAdmin()) A.push(['confirm', 'Konfirmasi', 'pri']);
       if (c.status === 'Confirmed' && isMgr()) A.push(['approve', 'Approve', 'pri']);
       if (['Pending', 'Confirmed'].includes(c.status) && isAdmin()) A.push(['pin', validPin(c.mapPin) || /^https?:/.test(c.mapPin) ? '📍 Ubah lokasi' : '📍 Tentukan lokasi', 'sec']);
-      if (['Pending', 'Confirmed'].includes(c.status) && isAdmin()) A.push(['return', '↩ Kembalikan ke sales', 'sec']);
+      if (['Pending', 'Confirmed', 'Rejected'].includes(c.status) && isAdmin()) A.push(['return', '↩ Kembalikan ke sales', 'sec']);
       if (['Pending', 'Confirmed', 'Returned'].includes(c.status) && isAdmin()) A.push(['reject', 'Tolak', 'warn']);
       return '<div class="card"><div class="l1" style="display:flex;justify-content:space-between"><b>' + esc(c.business) + '</b><span class="pill ' + c.status + '">' + esc(c.status) + '</span></div>' +
         '<div class="kv" style="margin-top:6px"><span>PIC</span><span>' + esc(c.pic || '-') + (c.phone ? ' · <a href="https://wa.me/' + esc(c.phone.replace(/\D/g, '').replace(/^0/, '62')) + '" target="_blank">' + esc(c.phone) + '</a>' : '') + '</span>' +

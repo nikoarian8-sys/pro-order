@@ -479,6 +479,13 @@ function setStatus(auth, id, action, reason) {
     } else if (action === 'reopen') {
       if (!isManager_(u) || st !== 'Cancelled') throw new Error('Tidak diizinkan.');
       Object.assign(set, { Status: 'Submitted', 'Status Reason': '' }); notify = 'Submitted';
+      // Reopening an order whose new customer was rejected: send the customer back to the rep to complete, instead of leaving it stuck.
+      if (req && reqSt === 'Rejected') {
+        const nt = table_('New_Customers'); const nr = nt.rows.find(x => str_(x['Request ID']) === req);
+        const why = 'Order dibuka lagi — lengkapi data (sebelumnya ditolak: ' + str_(nr['Admin Note']) + ')';
+        setCells_(nt, nr._row, { Status: 'Returned', 'Admin Note': why, 'Reviewed By': u.email, 'Reviewed At': now_() });
+        notifyEmails_([low_(nr['Requested By'])], 'Data pelanggan perlu dilengkapi', str_(nr['Business Name']) + ': ' + why, 'mine');
+      }
     } else throw new Error('Aksi tidak dikenal.');
     setCells_(ot, o._row, set);
     if (notify) notifyStatus_(id, notify, Object.assign({}, o, set));
@@ -692,7 +699,7 @@ function decideCustomer(auth, id, action, note) {
         Utilities.formatDate(now_(), TZ, 'dd MMM yyyy HH:mm') });
     } else if (action === 'return') {
       // Send back to the sales rep to complete the data. The order stays open (back to Submitted) until it is resubmitted.
-      if (!isAdmin_(u) || ['Pending', 'Confirmed'].indexOf(st) < 0) throw new Error('Tidak bisa dikembalikan.');
+      if (!isAdmin_(u) || ['Pending', 'Confirmed', 'Rejected'].indexOf(st) < 0) throw new Error('Tidak bisa dikembalikan.');
       if (!str_(note)) throw new Error('Tulis data apa yang perlu dilengkapi.');
       setCells_(t, r._row, { Status: 'Returned', 'Admin Note': str_(note), 'Reviewed By': u.email, 'Reviewed At': now_() });
       const ot = table_('Orders');
